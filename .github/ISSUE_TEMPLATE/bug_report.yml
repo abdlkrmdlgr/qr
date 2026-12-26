@@ -1,0 +1,64 @@
+name: Bug Report
+description: Report a bug, layout glitch, scanner issue, or PWA problem in KARE.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping improve **KARE**! Please fill in the details below so we can reproduce the issue quickly.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear and concise description of the bug.
+      placeholder: Describe what went wrong...
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Exact steps to trigger the issue.
+      placeholder: |
+        1. Open https://qr.girisim.dev
+        2. Tap 'Create QR' -> 'Wi-Fi'
+        3. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What did you expect to happen instead?
+    validations:
+      required: true
+
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Run mode
+      options:
+        - Mobile browser tab
+        - Installed PWA (Home Screen / Standalone)
+        - Desktop browser
+        - Local development server
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Device, OS & Browser
+      placeholder: e.g. iPhone 15 Pro · iOS 18.2 · Safari / macOS · Chrome 131
+    validations:
+      required: true
+
+  - type: textarea
+    id: screenshots
+    attributes:
+      label: Screenshots or console output
+      description: Drag and drop screenshots or paste any browser console errors here.

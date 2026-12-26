@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Live App (KARE)
+    url: https://qr.girisim.dev
+    about: Try the latest deployed version of KARE directly in your browser.

@@ -1,0 +1,42 @@
+name: Feature Request
+description: Suggest a new capability, QR payload format, or UX refinement.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        KARE is designed to stay **fast, offline-first, privacy-respecting, and clutter-free**. Tell us about the workflow you want to improve.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What task is currently difficult or missing?
+      placeholder: I'm trying to...
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: How should it work on mobile (one-handed) and desktop?
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: principles
+    attributes:
+      label: Offline & privacy alignment
+      options:
+        - label: Works 100% client-side without external servers or tracking
+          required: false
+        - label: Keeps the home screen and primary flows clean & thumb-friendly
+          required: false
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: References, mockups, or examples.
