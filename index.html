@@ -1,0 +1,752 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#F4F1EA">
+  <meta name="description" content="KARE — Tek elle kullanılan çevrimdışı QR tarayıcı ve oluşturucu.">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="KARE">
+  <script>
+    (function () {
+      var scheme = 'light dark';
+      try {
+        var saved = localStorage.getItem('kare:color-scheme');
+        if (saved === 'light' || saved === 'dark') scheme = saved;
+      } catch (e) {}
+      var meta = document.querySelector('meta[name="color-scheme"]');
+      if (meta) meta.content = scheme;
+      var isDark = scheme === 'dark' || (scheme === 'light dark' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.dataset.resolvedTheme = isDark ? 'dark' : 'light';
+      var themeMeta = document.querySelector('meta[name="theme-color"]');
+      if (themeMeta) themeMeta.content = isDark ? '#111110' : '#F4F1EA';
+      var isStandalone = (window.navigator && window.navigator.standalone === true) ||
+        (window.matchMedia && (window.matchMedia('(display-mode: standalone)').matches || window.matchMedia('(display-mode: fullscreen)').matches));
+      if (isStandalone) {
+        document.documentElement.classList.add('is-pwa');
+        if (window.navigator && window.navigator.standalone === true &&
+            window.screen && Math.abs(window.innerWidth - window.screen.width) <= 2 &&
+            window.screen.height > window.screen.width) {
+          document.documentElement.style.setProperty('--pwa-h', window.screen.height + 'px');
+        }
+      }
+    })();
+  </script>
+  <title>KARE — QR Tara &amp; Oluştur</title>
+  <link rel="manifest" href="./manifest.json?v=40">
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css?v=40">
+</head>
+<body data-mode="home" data-sub="none">
+  <div class="kare-instrument" id="kare-instrument">
+
+    <!-- ==================================================================
+         TOP ZONE (~55% Mobile / RIGHT 56% Desktop): OPTICAL DISPLAY STAGE
+         Zero top buttons — pure eye-level specimen, wallet, or live lens.
+         ================================================================== -->
+    <section class="optical-stage" id="optical-stage" aria-label="Optik Ekran">
+      <!-- Precision Corner Fiducials (+) -->
+      <span class="fiducial fid-tl" aria-hidden="true"></span>
+      <span class="fiducial fid-tr" aria-hidden="true"></span>
+      <span class="fiducial fid-bl" aria-hidden="true"></span>
+      <span class="fiducial fid-br" aria-hidden="true"></span>
+
+      <!-- Quiet Top Rail: Brand on left, subtle rare-use Settings on right (Home only) / Live dot (Create) -->
+      <div class="stage-rail" id="stage-rail">
+        <span class="stage-brand" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none">
+            <rect x="2" y="2" width="20" height="20" rx="5" stroke="currentColor" stroke-width="2.2"/>
+            <rect x="6.2" y="6.2" width="7.2" height="7.2" rx="1.6" fill="currentColor"/>
+            <rect x="14.8" y="14.8" width="3.4" height="3.4" rx="0.9" fill="var(--accent)"/>
+          </svg>
+          <span>KARE</span>
+        </span>
+        <span class="stage-status" id="stage-status" hidden aria-hidden="true">
+          <span class="status-led" id="stage-status-led"></span>
+          <span id="stage-status-label">HAZIR</span>
+        </span>
+        <button type="button" class="stage-quiet-settings" id="btn-open-settings" aria-label="Ayarlar">
+          <svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>
+          </svg>
+        </button>
+      </div>
+
+      <!-- STAGE A: HOME READABLE HISTORY LIST / STANDBY EMBLEM -->
+      <div class="stage-layer stage-home" id="stage-home">
+        <!-- Populated User: Immediately Readable Vertical History List (Labels + Thumbnails) -->
+        <div class="home-history-wrap" id="home-history-wrap" hidden>
+          <div class="home-history-head">
+            <span class="micro-overline" data-i18n="recentTitle">GEÇMİŞ</span>
+            <span class="home-history-count" id="home-history-count">0</span>
+          </div>
+          <div class="home-history-list" id="home-history-list"></div>
+        </div>
+
+        <!-- Cold Launch (0 items): Serene Sculptural Optical Emblem -->
+        <div class="standby-emblem" id="home-standby-emblem">
+          <div class="emblem-frame" aria-hidden="true">
+            <span class="emb-c ec-tl"></span>
+            <span class="emb-c ec-tr"></span>
+            <span class="emb-c ec-bl"></span>
+            <span class="emb-c ec-br"></span>
+            <div class="emblem-matrix">
+              <span></span><span></span><span></span>
+              <span></span><span class="emblem-spark"></span><span></span>
+              <span></span><span></span><span></span>
+            </div>
+          </div>
+          <p class="emblem-caption" data-i18n="standbyCaption">%100 Çevrimdışı · Veriler cihazında kalır</p>
+        </div>
+      </div>
+
+      <!-- STAGE B: CREATE LIVE QR SPECIMEN -->
+      <div class="stage-layer stage-create" id="stage-create" hidden>
+        <!-- Empty Blueprint Matrix (calm, never a dead white box) -->
+        <div class="blueprint-plate" id="create-blueprint">
+          <div class="blueprint-grid" aria-hidden="true">
+            <span class="bp-eye"></span><span class="bp-eye"></span>
+            <span class="bp-eye"></span><span class="bp-dot"></span>
+          </div>
+          <p class="blueprint-label" data-i18n="blueprintHint">Kod burada canlı oluşur</p>
+        </div>
+
+        <!-- Live Generated QR Specimen Plate -->
+        <div class="live-specimen-wrap" id="create-live-wrap" hidden>
+          <button type="button" class="specimen-plate live-plate" id="create-specimen-btn" aria-label="Tam ekran göster">
+            <div class="specimen-qr" id="create-specimen-qr"></div>
+            <div class="specimen-foot" id="create-specimen-foot">
+              <span class="specimen-label" id="create-specimen-caption"></span>
+              <span class="specimen-tag" id="create-specimen-meta">BAĞLANTI</span>
+            </div>
+          </button>
+
+          <!-- Low Contrast Inline Warning (only shown when CR < 3:1) -->
+          <div class="stage-contrast-bar" id="create-contrast-bar" hidden role="status">
+            <span id="create-contrast-msg"></span>
+            <button type="button" class="stage-fix-btn" id="btn-fix-contrast" data-i18n="fix">Düzelt</button>
+          </div>
+
+          <!-- Desktop-only quick stage actions + pinned strip -->
+          <div class="desktop-stage-actions">
+            <button type="button" class="hw-key hw-key--sm" id="btn-desk-fullscreen">
+              <svg aria-hidden="true" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/>
+              </svg>
+              <span data-i18n="fullscreen">Tam Ekran</span>
+            </button>
+            <button type="button" class="hw-key hw-key--sm" id="btn-desk-pin">
+              <span id="desk-pin-label" data-i18n="save">Kaydet</span>
+            </button>
+          </div>
+        </div>
+
+        <p class="desktop-paste-hint" data-i18n="desktopSmartHint">⌘V: Metin→QR veya Görsel→Çöz · Sürükle-bırak destekli</p>
+      </div>
+
+      <!-- STAGE C: FULL-BLEED 60FPS CANVAS OPTICAL CAMERA VIEWFINDER -->
+      <div class="stage-layer stage-scan" id="stage-scan" hidden>
+        <video id="scan-video" class="scan-video" playsinline webkit-playsinline muted autoplay></video>
+        <canvas id="scan-canvas" class="scan-canvas"></canvas>
+        <div class="scan-vignette" aria-hidden="true"></div>
+
+        <!-- Passive Optical Status Pill -->
+        <div class="scan-status-pill" id="scan-status-pill" role="status">
+          <span class="scan-pill-dot" aria-hidden="true"></span>
+          <span id="scan-status-text" data-i18n="startingCamera">Kamera açılıyor…</span>
+        </div>
+
+        <!-- Precision Optical Reticle (centered at 42% vertical height) -->
+        <div class="scan-reticle" id="scan-reticle" aria-hidden="true">
+          <span class="ret-c rc-tl"></span>
+          <span class="ret-c rc-tr"></span>
+          <span class="ret-c rc-bl"></span>
+          <span class="ret-c rc-br"></span>
+          <span class="ret-cross"></span>
+          <span class="ret-beam"></span>
+        </div>
+
+        <!-- Camera Unavailable / Denied Clean Centered Card -->
+        <div class="scan-fallback" id="scan-fallback" hidden>
+          <div class="scan-fallback-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/>
+              <circle cx="12" cy="13" r="3.5"/>
+            </svg>
+          </div>
+          <h2 class="scan-fallback-title" id="scan-fallback-title" data-i18n="cameraDeniedTitle">Kameraya erişilemedi</h2>
+          <p class="scan-fallback-desc" id="scan-fallback-desc" data-i18n="cameraDeniedDesc">Fotoğraf seçerek veya ekran görüntüsü yapıştırarak anında QR tarayabilirsin.</p>
+          <div class="scan-fallback-btns">
+            <button type="button" class="hw-key hw-key--vermilion" id="btn-fallback-photo" data-i18n="pickPhoto">Fotoğraf Seç</button>
+            <button type="button" class="hw-key hw-key--dark" id="btn-fallback-retry" data-i18n="retry">Tekrar Dene</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Desktop Drop-Anywhere Overlay -->
+      <div class="stage-drop-overlay" id="stage-drop-overlay" hidden>
+        <span data-i18n="dropToDecode">QR görselini çözmek için bırakın</span>
+      </div>
+    </section>
+
+    <!-- ==================================================================
+         BOTTOM ZONE (~45% Mobile / LEFT 44% Desktop): PHYSICAL CONTROL DECK
+         Single machined chassis that morphs smoothly between all modes.
+         ================================================================== -->
+    <section class="control-deck" id="control-deck" aria-label="Kontrol Konsolu">
+      <div class="deck-grip" id="deck-grip" aria-hidden="true"></div>
+
+      <!-- Desktop Studio Console Header (visible >= 1024px) -->
+      <header class="desk-console-head">
+        <div class="desk-brand">
+          <span class="desk-brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none">
+              <rect x="2" y="2" width="20" height="20" rx="5" stroke="currentColor" stroke-width="2.2"/>
+              <rect x="6.2" y="6.2" width="7.2" height="7.2" rx="1.6" fill="currentColor"/>
+              <rect x="14.8" y="14.8" width="3.4" height="3.4" rx="0.9" fill="var(--accent)"/>
+            </svg>
+          </span>
+          <span class="desk-brand-name">KARE</span>
+        </div>
+        <div class="desk-head-tools">
+          <button type="button" class="hw-key hw-key--chip" id="desk-btn-create" data-desk-mode="create" data-i18n="navCreate">Oluştur</button>
+          <button type="button" class="hw-key hw-key--chip" id="desk-btn-scan" data-desk-mode="scan" data-i18n="navScan">Tara</button>
+          <button type="button" class="hw-key hw-key--chip" id="desk-btn-vault">
+            <span data-i18n="vault">Geçmiş</span>
+            <span class="lip-count" id="desk-vault-count">0</span>
+          </button>
+          <button type="button" class="hw-key hw-key--icon" id="desk-btn-settings" aria-label="Ayarlar">
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- ==============================================================
+           DECK MODULE 1: HOME STANDBY CONSOLE (Mobile Launch)
+           ============================================================== -->
+      <div class="deck-module deck-home" id="deck-home">
+        <button type="button" class="hw-key history-bar-btn" id="btn-open-vault" hidden>
+          <span class="history-bar-left">
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
+            </svg>
+            <span data-i18n="searchHistoryBar">Geçmişte ara &amp; yönet</span>
+            <span class="lip-count" id="lip-vault-count">0</span>
+          </span>
+          <span class="lip-arrow" aria-hidden="true">↑</span>
+        </button>
+
+        <!-- Giant Twin Hardware Pads right under the natural thumb arc -->
+        <div class="twin-pads">
+          <button type="button" class="hw-key hw-pad hw-pad--scan" id="pad-go-scan">
+            <span class="pad-icon-badge" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/>
+                <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/>
+              </svg>
+            </span>
+            <span class="pad-copy">
+              <strong data-i18n="padScanTitle">QR Tara</strong>
+              <span data-i18n="padScanSub">Kamera · Fotoğraf</span>
+            </span>
+          </button>
+
+          <button type="button" class="hw-key hw-pad hw-pad--create" id="pad-go-create">
+            <span class="pad-icon-badge pad-icon-badge--create" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3.5" y="3.5" width="6.5" height="6.5" rx="1.4"/>
+                <rect x="14" y="3.5" width="6.5" height="6.5" rx="1.4"/>
+                <rect x="3.5" y="14" width="6.5" height="6.5" rx="1.4"/>
+                <rect x="14.5" y="14.5" width="5.5" height="5.5" rx="1.3" fill="var(--accent)" stroke="none"/>
+              </svg>
+            </span>
+            <span class="pad-copy">
+              <strong data-i18n="padCreateTitle">QR Oluştur</strong>
+              <span data-i18n="padCreateSub">Link · Wi-Fi · Kişi</span>
+            </span>
+          </button>
+        </div>
+      </div>
+
+      <!-- ==============================================================
+           DECK MODULE 2: CREATE CONTROL DECK (Inverted: Inputs Down!)
+           ============================================================== -->
+      <div class="deck-module deck-create" id="deck-create" hidden>
+        <!-- Deck Lip (Mobile only; hidden during kb-open) -->
+        <div class="deck-lip create-lip">
+          <button type="button" class="hw-key hw-key--lip" id="btn-create-back">
+            <span aria-hidden="true">←</span>
+            <span data-i18n="backHome">Ana</span>
+          </button>
+          <span class="lip-telemetry" id="create-lip-telemetry">QR OLUŞTUR</span>
+          <button type="button" class="hw-key hw-key--lip" id="btn-create-pivot-scan">
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/>
+            </svg>
+            <span data-i18n="navScan">Tara</span>
+          </button>
+        </div>
+
+        <!-- Keyboard-Open 36px Accessory Strip (replaces Lip + Mode + Actions when typing!) -->
+        <div class="kb-accessory" id="kb-accessory">
+          <button type="button" class="led-badge" id="kb-type-badge">
+            <span class="led-dot" aria-hidden="true"></span>
+            <span id="kb-type-label">Bağlantı</span>
+            <span class="led-act" id="kb-type-act" aria-hidden="true"></span>
+          </button>
+          <div class="kb-accessory-right">
+            <button type="button" class="kb-mini-btn" id="kb-btn-clear" hidden>✕</button>
+            <button type="button" class="kb-done-btn" id="kb-btn-done" data-i18n="doneCheck">Bitti ✓</button>
+          </div>
+        </div>
+
+        <!-- 4 Fixed Equal-Width Non-Scrolling Hardware Mode Keys -->
+        <div class="mode-rack" role="tablist" aria-label="QR türü">
+          <button type="button" role="tab" class="mode-key is-active" data-mode-key="quick" aria-selected="true" data-i18n="modeQuick">Hızlı</button>
+          <button type="button" role="tab" class="mode-key" data-mode-key="wifi" aria-selected="false">Wi-Fi</button>
+          <button type="button" role="tab" class="mode-key" data-mode-key="whatsapp" aria-selected="false">WhatsApp</button>
+          <button type="button" role="tab" class="mode-key" data-mode-key="vcard" aria-selected="false" data-i18n="keyContact">Kişi</button>
+        </div>
+
+        <!-- Recessed Input Channel (Exact consistent height across all 4 modes!) -->
+        <div class="input-well">
+          <!-- MODE 1: HIZLI (Smart Auto-Detect URL / Tel / Email / Text) -->
+          <div class="well-pane" id="well-quick">
+            <div class="quick-bezel">
+              <button type="button" class="led-badge" id="quick-detect-btn" title="Tip algılamayı aç/kapat">
+                <span class="led-dot" id="quick-detect-dot" aria-hidden="true"></span>
+                <span id="quick-detect-label">Metin</span>
+                <span class="led-act" id="quick-detect-act" aria-hidden="true"></span>
+              </button>
+              <div class="quick-bezel-actions">
+                <button type="button" class="bezel-btn" id="btn-quick-paste" data-i18n="paste">Yapıştır</button>
+                <button type="button" class="bezel-btn" id="btn-quick-clear" hidden aria-label="Temizle">✕</button>
+              </div>
+            </div>
+            <label for="in-quick" class="visually-hidden" data-i18n="quickPlaceholder">Link, metin, telefon veya e-posta</label>
+            <textarea id="in-quick" rows="2" class="well-textarea" spellcheck="false" autocomplete="off" enterkeyhint="done" placeholder="Link, metin, telefon veya e-posta…" data-i18n-placeholder="quickPlaceholder"></textarea>
+          </div>
+
+          <!-- MODE 2: WI-FI (Compact 2-row hardware well, zero scroll) -->
+          <div class="well-pane well-grid" id="well-wifi" hidden>
+            <div class="well-row">
+              <label for="in-wifi-ssid" class="visually-hidden" data-i18n="wifiSsid">Ağ Adı (SSID)</label>
+              <input id="in-wifi-ssid" type="text" class="well-input" autocomplete="off" autocapitalize="off" enterkeyhint="next" placeholder="Ağ Adı (SSID)" data-i18n-placeholder="wifiSsid">
+            </div>
+            <div class="well-row well-row--wifi">
+              <label for="in-wifi-pass" class="visually-hidden" data-i18n="wifiPass">Şifre</label>
+              <input id="in-wifi-pass" type="text" class="well-input" autocomplete="off" autocapitalize="off" enterkeyhint="done" placeholder="Şifre" data-i18n-placeholder="wifiPass">
+              <button type="button" class="well-cycle-btn" id="btn-wifi-sec" aria-label="Güvenlik türü">WPA</button>
+            </div>
+          </div>
+
+          <!-- MODE 3: WHATSAPP (Compact 2-row hardware well) -->
+          <div class="well-pane well-grid" id="well-whatsapp" hidden>
+            <div class="well-row">
+              <label for="in-wa-phone" class="visually-hidden" data-i18n="phoneNumber">Telefon Numarası</label>
+              <input id="in-wa-phone" type="tel" inputmode="tel" class="well-input well-mono" autocomplete="tel" enterkeyhint="next" placeholder="+90 532 000 00 00">
+            </div>
+            <div class="well-row">
+              <label for="in-wa-msg" class="visually-hidden" data-i18n="waMessagePh">Hazır mesaj (isteğe bağlı)</label>
+              <input id="in-wa-msg" type="text" class="well-input" enterkeyhint="done" placeholder="Hazır mesaj (isteğe bağlı)" data-i18n-placeholder="waMessagePh">
+            </div>
+          </div>
+
+          <!-- MODE 4: KİŞİ / VCARD (Compact 2x2 key-grid, exact same well height!) -->
+          <div class="well-pane well-grid-2x2" id="well-vcard" hidden>
+            <input id="in-vc-name" type="text" class="well-input" autocomplete="name" enterkeyhint="next" placeholder="Ad Soyad" data-i18n-placeholder="vcNamePh" aria-label="Ad Soyad">
+            <input id="in-vc-phone" type="tel" inputmode="tel" class="well-input well-mono" autocomplete="tel" enterkeyhint="next" placeholder="Telefon" data-i18n-placeholder="vcPhonePh" aria-label="Telefon">
+            <input id="in-vc-email" type="email" inputmode="email" class="well-input well-mono" autocomplete="email" enterkeyhint="next" placeholder="E-posta" data-i18n-placeholder="vcEmailPh" aria-label="E-posta">
+            <input id="in-vc-org" type="text" class="well-input" autocomplete="organization" enterkeyhint="done" placeholder="Şirket / Not" data-i18n-placeholder="vcOrgPh" aria-label="Şirket">
+          </div>
+        </div>
+
+        <!-- Inline Style Controls (Hidden on Mobile here because Style Tray swaps in-place; ALWAYS visible on Desktop!) -->
+        <div class="desk-inline-style" id="desk-inline-style"></div>
+
+        <!-- Bottom Action Bar (with popped PNG/SVG mini-rack above İndir!) -->
+        <div class="create-action-wrap">
+          <div class="download-pop-rack" id="download-pop-rack" hidden>
+            <button type="button" class="hw-key hw-key--sm" id="btn-dl-png">PNG · 1024px</button>
+            <button type="button" class="hw-key hw-key--sm" id="btn-dl-svg">SVG · Vektör</button>
+          </div>
+
+          <div class="create-action-bar">
+            <button type="button" class="hw-key act-btn act-style" id="btn-open-style-tray">
+              <span class="mini-swatch" id="act-style-swatch" aria-hidden="true"></span>
+              <span data-i18n="style">Stil</span>
+            </button>
+            <button type="button" class="hw-key act-btn" id="btn-create-copy" disabled data-i18n="copy">Kopyala</button>
+            <button type="button" class="hw-key act-btn" id="btn-create-dl" disabled aria-expanded="false" data-i18n="download">İndir</button>
+            <button type="button" class="hw-key hw-key--vermilion act-btn act-share" id="btn-create-share" disabled>
+              <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M16 6l-4-4-4 4M12 2v13"/>
+              </svg>
+              <span data-i18n="share">Paylaş</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ==============================================================
+           DECK MODULE 3: IN-PLACE STYLE TRAY (0px Stage Shift!)
+           ============================================================== -->
+      <div class="deck-module deck-style" id="deck-style" hidden>
+        <div class="deck-lip">
+          <button type="button" class="hw-key hw-key--lip" id="btn-style-back">
+            <span aria-hidden="true">←</span>
+            <span data-i18n="editBack">Düzenle</span>
+          </button>
+          <span class="lip-telemetry" data-i18n="styleUpper">STİL</span>
+          <button type="button" class="hw-key hw-key--lip hw-key--lip-accent" id="btn-style-done" data-i18n="doneCheck">Tamam ✓</button>
+        </div>
+
+        <div class="style-controls-body" id="style-controls-body">
+          <!-- Fixed 6 Ink Swatches + Custom (+) -->
+          <div class="style-row-block">
+            <div class="style-row-head">
+              <span class="micro-overline" data-i18n="paletteUpper">RENK PALETİ</span>
+              <span class="lip-telemetry" id="style-preset-label">Klasik</span>
+            </div>
+            <div class="swatch-rack">
+              <button type="button" class="swatch-key is-active" data-preset="classic" data-fg="#171614" data-bg="#FFFFFF" aria-label="Klasik">
+                <span class="sw-disc" style="--sw-fg:#171614;--sw-bg:#FFFFFF;"></span>
+              </button>
+              <button type="button" class="swatch-key" data-preset="paper" data-fg="#171614" data-bg="#F4F1EA" aria-label="Krem">
+                <span class="sw-disc" style="--sw-fg:#171614;--sw-bg:#F4F1EA;"></span>
+              </button>
+              <button type="button" class="swatch-key" data-preset="vermilion" data-fg="#D93811" data-bg="#FFFFFF" aria-label="Vermilion">
+                <span class="sw-disc" style="--sw-fg:#D93811;--sw-bg:#FFFFFF;"></span>
+              </button>
+              <button type="button" class="swatch-key" data-preset="cobalt" data-fg="#1D4ED8" data-bg="#FFFFFF" aria-label="Kobalt">
+                <span class="sw-disc" style="--sw-fg:#1D4ED8;--sw-bg:#FFFFFF;"></span>
+              </button>
+              <button type="button" class="swatch-key" data-preset="forest" data-fg="#14532D" data-bg="#FFFFFF" aria-label="Orman">
+                <span class="sw-disc" style="--sw-fg:#14532D;--sw-bg:#FFFFFF;"></span>
+              </button>
+              <button type="button" class="swatch-key" data-preset="night" data-fg="#F3F0E9" data-bg="#171614" aria-label="Gece">
+                <span class="sw-disc" style="--sw-fg:#F3F0E9;--sw-bg:#171614;"></span>
+              </button>
+              <button type="button" class="swatch-key swatch-key--plus" id="btn-custom-swatch" aria-expanded="false" aria-label="Özel renk">+</button>
+            </div>
+            <div class="custom-color-bar" id="custom-color-bar" hidden>
+              <label class="c-well" for="c-fg"><input id="c-fg" type="color" value="#171614"><span data-i18n="ink">Mürekkep</span></label>
+              <button type="button" class="hw-key hw-key--xs" id="btn-swap-colors" aria-label="Renkleri değiştir">⇄</button>
+              <label class="c-well" for="c-bg"><input id="c-bg" type="color" value="#FFFFFF"><span data-i18n="paper">Zemin</span></label>
+            </div>
+          </div>
+
+          <!-- 3 Fixed Module Shape Keys -->
+          <div class="style-row-block">
+            <span class="micro-overline" data-i18n="moduleUpper">MODÜL ŞEKLİ</span>
+            <div class="seg-3">
+              <button type="button" class="seg-key" data-mod="square" data-i18n="styleSquare">■ Kare</button>
+              <button type="button" class="seg-key is-active" data-mod="rounded" data-i18n="styleRounded">● Yuvarlak</button>
+              <button type="button" class="seg-key" data-mod="dots" data-i18n="styleDots">∶ Nokta</button>
+            </div>
+          </div>
+
+          <!-- Frame & Error Correction Split Row -->
+          <div class="style-split-row">
+            <div class="style-row-block">
+              <span class="micro-overline" data-i18n="frameUpper">ÇERÇEVE</span>
+              <div class="seg-2">
+                <button type="button" class="seg-key is-active" data-frame="pure" data-i18n="framePure">Saf QR</button>
+                <button type="button" class="seg-key" data-frame="card" data-i18n="frameCard">Kart</button>
+              </div>
+            </div>
+            <div class="style-row-block">
+              <span class="micro-overline" data-i18n="ecUpper">HATA KORUMA</span>
+              <div class="seg-4">
+                <button type="button" class="seg-key" data-ec="L">L</button>
+                <button type="button" class="seg-key is-active" data-ec="M">M</button>
+                <button type="button" class="seg-key" data-ec="Q">Q</button>
+                <button type="button" class="seg-key" data-ec="H">H</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Optional Card Caption -->
+          <div class="style-caption-row" id="style-caption-row" hidden>
+            <input id="in-caption" type="text" maxlength="28" class="well-input" placeholder="Kart etiketi (örn. Ev Wi-Fi)" data-i18n-placeholder="captionPh" aria-label="Kart etiketi">
+          </div>
+
+          <!-- Show/Hide Type Info on QR Card -->
+          <label class="style-toggle-row" for="cfg-show-type">
+            <span data-i18n="showTypeLabel">Tip bilgisini göster</span>
+            <input id="cfg-show-type" type="checkbox" class="ios-switch ios-switch--sm" checked>
+          </label>
+        </div>
+      </div>
+
+      <!-- ==============================================================
+           DECK MODULE 4: DARK ANODIZED CAMERA DECK (Scan Mode)
+           ============================================================== -->
+      <div class="deck-module deck-scan" id="deck-scan" hidden>
+        <div class="cam-rack">
+          <button type="button" class="hw-key hw-key--dark cam-key" id="btn-scan-back">
+            <span class="cam-key-ico" aria-hidden="true">←</span>
+            <span data-i18n="backHome">Ana</span>
+          </button>
+
+          <button type="button" class="hw-key hw-key--dark cam-key cam-key--photo" id="btn-scan-photo">
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/>
+              <circle cx="8.5" cy="9" r="1.2" fill="currentColor" stroke="none"/>
+              <path d="m4 16 4.5-4.5 3.5 3.5 2.5-2.5L20 17.5"/>
+            </svg>
+            <span data-i18n="keyPhoto">Fotoğraf</span>
+          </button>
+
+          <button type="button" class="hw-key hw-key--dark cam-key" id="btn-scan-torch" hidden aria-pressed="false">
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M13 2.5 5.5 13H11l-1 8.5L18.5 11H13z"/>
+            </svg>
+            <span data-i18n="flash">Flaş</span>
+          </button>
+
+          <button type="button" class="hw-key hw-key--dark cam-key" id="btn-scan-flip" hidden>
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M17 7a6 6 0 0 0-9.8-1.5L5 7.5M7 17a6 6 0 0 0 9.8 1.5L19 16.5"/>
+              <path d="M5 4v3.5h3.5M19 20v-3.5h-3.5"/>
+            </svg>
+            <span data-i18n="flip">Çevir</span>
+          </button>
+
+          <button type="button" class="hw-key hw-key--dark cam-key" id="btn-scan-pivot-create">
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3.5" y="3.5" width="6.5" height="6.5" rx="1.4"/>
+              <rect x="14" y="3.5" width="6.5" height="6.5" rx="1.4"/>
+              <rect x="3.5" y="14" width="6.5" height="6.5" rx="1.4"/>
+              <path d="M17.25 14v6.5M14 17.25h6.5"/>
+            </svg>
+            <span data-i18n="navCreate">Oluştur</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- ==============================================================
+           DECK MODULE 5: POLAROID EJECT SCAN RESULT DECK
+           ============================================================== -->
+      <div class="deck-module deck-result" id="deck-result" hidden>
+        <div class="deck-lip">
+          <div class="res-head-left">
+            <span class="led-badge led-badge--vermilion" id="res-type-badge">BAĞLANTI</span>
+            <span class="lip-telemetry" id="res-saved-tag" data-i18n="savedCheck">Geçmişe eklendi</span>
+          </div>
+          <button type="button" class="hw-key hw-key--icon" id="btn-res-close" aria-label="Tekrar tara">✕</button>
+        </div>
+
+        <div class="res-body-well" id="res-body-well"></div>
+
+        <div class="res-label-row" id="res-label-row" hidden>
+          <label for="in-res-label" class="visually-hidden" data-i18n="labelPh">Etiket ekle (örn. Ev Wi-Fi)</label>
+          <input id="in-res-label" type="text" maxlength="40" class="well-input res-label-input" enterkeyhint="done" placeholder="Etiket ekle (örn. Ev Wi-Fi)…" data-i18n-placeholder="labelPh">
+        </div>
+
+        <button type="button" class="hw-key hw-key--vermilion res-primary-cta" id="btn-res-primary">Bağlantıyı Aç</button>
+
+        <div class="res-sec-rack">
+          <button type="button" class="hw-key hw-key--sm" id="btn-res-copy" data-i18n="copy">Kopyala</button>
+          <button type="button" class="hw-key hw-key--sm" id="btn-res-edit" data-i18n="editBack">Düzenle</button>
+          <button type="button" class="hw-key hw-key--sm" id="btn-res-again" data-i18n="scanAgain">↻ Tekrar</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Hidden Universal Photo File Input -->
+  <input id="scan-file-input" type="file" accept="image/*" class="visually-hidden">
+
+  <!-- ====================================================================
+       BOTTOM-UP CARTRIDGE DRAWERS (KASA VAULT & AYARLAR)
+       ==================================================================== -->
+  <div class="cartridge-backdrop" id="cartridge-backdrop" hidden></div>
+
+  <!-- CARTRIDGE 1: GEÇMİŞ (HISTORY) — BOTTOM-ANCHORED FILTERS & SEARCH -->
+  <section class="cartridge cartridge--vault" id="cartridge-vault" role="dialog" aria-modal="true" aria-labelledby="vault-title" hidden>
+    <div class="cartridge-grip" aria-hidden="true"></div>
+    <div class="cartridge-head">
+      <div class="cartridge-head-left">
+        <h2 id="vault-title" class="cartridge-title" data-i18n="vault">Geçmiş</h2>
+        <span class="lip-count" id="vault-total-count">0</span>
+      </div>
+      <div class="cartridge-head-right">
+        <button type="button" class="cartridge-link-danger" id="btn-vault-clear" hidden data-i18n="clear">Temizle</button>
+        <button type="button" class="hw-key hw-key--xs" data-close-cartridge data-i18n="close">Kapat</button>
+      </div>
+    </div>
+
+    <!-- Scrollable List / In-Vault Detail View -->
+    <div class="cartridge-scroll" id="vault-list-view">
+      <div class="vault-section" id="vault-pinned-sec" hidden>
+        <h3 class="micro-overline" data-i18n="pinnedUpper">SABİTLENENLER</h3>
+        <div class="vault-list" id="vault-pinned-list"></div>
+      </div>
+      <div class="vault-section" id="vault-recent-sec" hidden>
+        <h3 class="micro-overline" data-i18n="historyUpper">SON KAYITLAR</h3>
+        <div class="vault-list" id="vault-recent-list"></div>
+      </div>
+      <div class="vault-empty" id="vault-empty" hidden>
+        <p class="vault-empty-title" id="vault-empty-title" data-i18n="vaultEmptyTitle">Henüz kayıt yok</p>
+        <p class="vault-empty-sub" id="vault-empty-sub" data-i18n="vaultEmptySub">Taradığın ve ürettiğin QR kodlar bu cihazda yerel saklanır.</p>
+      </div>
+    </div>
+
+    <!-- In-Vault Specimen Detail (replaces list smoothly when tapping a row) -->
+    <div class="vault-detail" id="vault-detail-view" hidden>
+      <div class="vault-detail-top">
+        <button type="button" class="hw-key hw-key--xs" id="btn-detail-back">← <span data-i18n="vault">Geçmiş</span></button>
+        <span class="lip-telemetry" id="detail-meta-label"></span>
+      </div>
+      <button type="button" class="specimen-plate detail-plate" id="btn-detail-fullscreen" aria-label="Tam ekran göster">
+        <div class="specimen-qr" id="detail-qr-host"></div>
+        <div class="specimen-foot">
+          <span class="specimen-label" id="detail-title-label"></span>
+        </div>
+      </button>
+      <div class="detail-label-editor">
+        <label for="in-detail-label" class="micro-overline" data-i18n="labelUpper">ETİKET</label>
+        <div class="detail-label-row">
+          <input id="in-detail-label" type="text" maxlength="40" class="well-input detail-label-input" enterkeyhint="done" placeholder="Etiket ekle (örn. Ev Wi-Fi)…" data-i18n-placeholder="labelPh">
+          <button type="button" class="hw-key hw-key--xs" id="btn-detail-label-save" data-i18n="save">Kaydet</button>
+        </div>
+      </div>
+      <div class="detail-raw-row">
+        <code id="detail-raw-code"></code>
+        <button type="button" class="bezel-btn" id="btn-detail-copy" data-i18n="copy">Kopyala</button>
+      </div>
+      <div class="detail-primary-rack">
+        <button type="button" class="hw-key hw-key--sm" id="btn-detail-fs-btn" data-i18n="fullscreen">Tam Ekran</button>
+        <button type="button" class="hw-key hw-key--vermilion hw-key--sm" id="btn-detail-share" data-i18n="share">Paylaş</button>
+      </div>
+      <div class="detail-sec-rack">
+        <button type="button" class="hw-key hw-key--xs" id="btn-detail-png">PNG</button>
+        <button type="button" class="hw-key hw-key--xs" id="btn-detail-edit" data-i18n="editBack">Düzenle</button>
+        <button type="button" class="hw-key hw-key--xs" id="btn-detail-pin" data-i18n="pin">Sabitle</button>
+        <button type="button" class="hw-key hw-key--xs hw-key--danger-txt" id="btn-detail-del" data-i18n="delete">Sil</button>
+      </div>
+    </div>
+
+    <!-- Arc Search Bottom-Anchored Controls (Fixed 3-Key Filter + Bottom Search!) -->
+    <div class="vault-bottom-dock" id="vault-bottom-dock">
+      <div class="seg-3">
+        <button type="button" class="seg-key is-active" data-vfilter="all" data-i18n="filterAll">Tümü</button>
+        <button type="button" class="seg-key" data-vfilter="pinned" data-i18n="filterPinned">Sabitli</button>
+        <button type="button" class="seg-key" data-vfilter="scanned" data-i18n="filterScanned">Taranan</button>
+      </div>
+      <div class="vault-search-well">
+        <svg class="search-ico" aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>
+        </svg>
+        <label for="vault-search" class="visually-hidden" data-i18n="searchPh">Geçmişte ara</label>
+        <input id="vault-search" type="search" enterkeyhint="search" class="vault-search-input" placeholder="Geçmişte ara…" data-i18n-placeholder="searchPh">
+        <button type="button" class="bezel-btn" id="btn-vault-search-clear" hidden aria-label="Temizle">✕</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- CARTRIDGE 2: AYARLAR (SETTINGS) -->
+  <section class="cartridge cartridge--settings" id="cartridge-settings" role="dialog" aria-modal="true" aria-labelledby="settings-title" hidden>
+    <div class="cartridge-grip" aria-hidden="true"></div>
+    <div class="cartridge-head">
+      <h2 id="settings-title" class="cartridge-title" data-i18n="settingsTitle">Ayarlar</h2>
+      <button type="button" class="hw-key hw-key--icon" data-close-cartridge aria-label="Kapat">✕</button>
+    </div>
+
+    <div class="settings-body">
+      <div class="style-row-block">
+        <span class="micro-overline" data-i18n="appearanceUpper">GÖRÜNÜM</span>
+        <div class="seg-3">
+          <button type="button" class="seg-key is-active" data-theme-pick="system" data-i18n="themeSystem">Sistem</button>
+          <button type="button" class="seg-key" data-theme-pick="light" data-i18n="themeLight">Açık</button>
+          <button type="button" class="seg-key" data-theme-pick="dark" data-i18n="themeDark">Koyu</button>
+        </div>
+      </div>
+
+      <div class="style-row-block">
+        <span class="micro-overline" data-i18n="langUpper">DİL</span>
+        <div class="seg-2">
+          <button type="button" class="seg-key is-active" data-lang-pick="tr">Türkçe</button>
+          <button type="button" class="seg-key" data-lang-pick="en">English</button>
+        </div>
+      </div>
+
+      <div class="settings-switches">
+        <label class="hw-switch-row" for="cfg-sound">
+          <span data-i18n="cfgSound">Ses ve Titreşim</span>
+          <input id="cfg-sound" type="checkbox" class="ios-switch" checked>
+        </label>
+        <label class="hw-switch-row" for="cfg-autosave">
+          <span data-i18n="cfgAutosave">Taramaları Geçmişe Kaydet</span>
+          <input id="cfg-autosave" type="checkbox" class="ios-switch" checked>
+        </label>
+      </div>
+
+      <div class="install-banner" id="settings-install-banner" hidden>
+        <div>
+          <strong data-i18n="installTitle">Cihaza Kur</strong>
+          <span data-i18n="installSub">Ana ekrandan tek dokunuşla aç</span>
+        </div>
+        <button type="button" class="hw-key hw-key--vermilion hw-key--xs" id="btn-pwa-install" data-i18n="installCta">Yükle</button>
+      </div>
+
+      <button type="button" class="hw-key hw-key--sm hw-key--danger-txt" id="btn-settings-clear" data-i18n="clearVaultBtn">Geçmişi Temizle (Sabitliler Korunur)</button>
+
+      <p class="settings-stamp">
+        <span class="stamp-dot" aria-hidden="true"></span>
+        <span data-i18n="versionStamp">KARE · %100 ÇEVRİMDIŞI</span>
+      </p>
+    </div>
+  </section>
+
+  <!-- MAX-BRIGHTNESS FULLSCREEN SPECIMEN OVERLAY -->
+  <div class="fullscreen-overlay" id="fullscreen-overlay" role="dialog" aria-modal="true" aria-label="Tam ekran QR" hidden>
+    <button type="button" class="fs-close-btn" id="btn-fs-close" aria-label="Kapat">✕</button>
+    <div class="fs-card">
+      <div class="fs-qr" id="fs-qr-host"></div>
+      <div class="fs-copy">
+        <strong id="fs-title"></strong>
+        <span id="fs-sub"></span>
+      </div>
+    </div>
+    <p class="fs-hint" data-i18n="tapToClose">Kapatmak için dokunun</p>
+  </div>
+
+  <!-- NATIVE MODAL DIALOG: CLEAR VAULT CONFIRMATION -->
+  <dialog id="dialog-clear" class="confirm-dialog" closedby="any" aria-labelledby="clear-title">
+    <div class="confirm-inner">
+      <h1 id="clear-title" class="confirm-title" data-i18n="clearDialogTitle">Geçmiş temizlensin mi?</h1>
+      <p class="confirm-desc" id="clear-desc" data-i18n="clearDialogDesc">Sabitlenmemiş tüm kayıtlar kaldırılacak.</p>
+      <label class="hw-switch-row confirm-pin-opt" id="wrap-inc-pinned" for="check-inc-pinned" hidden>
+        <span data-i18n="includePinned">Sabitlenenleri de sil</span>
+        <input id="check-inc-pinned" type="checkbox" class="ios-switch">
+      </label>
+      <form method="dialog" class="confirm-btns">
+        <button type="submit" value="cancel" class="hw-key hw-key--sm" autofocus data-i18n="cancel">Vazgeç</button>
+        <button type="submit" value="confirm" class="hw-key hw-key--vermilion hw-key--sm" data-i18n="clear">Temizle</button>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- TOP-LAYER POPOVER TOAST REGION -->
+  <div id="toast-stack" class="toast-stack" role="region" aria-label="Bildirimler"></div>
+  <div id="sr-announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+
+  <script defer src="./qr-engine.js?v=40"></script>
+  <script defer src="./jsqr.js?v=40"></script>
+  <script defer src="./qr-scanner.js?v=40"></script>
+  <script defer src="./app.js?v=40"></script>
+</body>
+</html>

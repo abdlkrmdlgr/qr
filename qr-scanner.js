@@ -1,0 +1,588 @@
+/**
+ * KARE QR Scanner Engine & Structured Payload Parser.
+ * - Live video: BarcodeDetector (hardware) + fast center-ROI/full-frame local jsQR.
+ * - Static images (Gallery / Paste / Drop): Multi-stage resilient pipeline handling
+ *   transparent PNGs, tightly cropped screenshots, tiny SVGs, 12–48MP phone photos,
+ *   off-center QRs in tall screenshots, monitor moiré, and low-contrast / warm-light photos.
+ */
+(function (root) {
+  'use strict';
+
+  function decodeJsQRText(res) {
+    if (!res) return '';
+    if (res.binaryData && res.binaryData.length) {
+      try {
+        const utf8 = new TextDecoder('utf-8', { fatal: true }).decode(new Uint8Array(res.binaryData));
+        if (utf8) return utf8;
+      } catch (e) {}
+    }
+    return res.data || '';
+  }
+
+  let nativeDetectorPromise = null;
+
+  function getNativeDetector() {
+    if (nativeDetectorPromise) return nativeDetectorPromise;
+    nativeDetectorPromise = (async () => {
+      if (typeof window === 'undefined' || !('BarcodeDetector' in window)) return null;
+      try {
+        if (typeof window.BarcodeDetector.getSupportedFormats === 'function') {
+          const formats = await window.BarcodeDetector.getSupportedFormats();
+          if (!formats.includes('qr_code')) return null;
+        }
+        return new window.BarcodeDetector({ formats: ['qr_code'] });
+      } catch (e) {
+        return null;
+      }
+    })();
+    return nativeDetectorPromise;
+  }
+
+  /**
+   * Stretches luminance histogram [p2..p98] -> [0..255] in-place on an RGBA ImageData buffer.
+   * Recovers washed-out, dim, glare-heavy, warm-cafe, or colored QR photos that fail normal thresholding.
+   */
+  function stretchContrastRGBA(data) {
+    const out = new Uint8ClampedArray(data.length);
+    const hist = new Uint32Array(256);
+    const totalPixels = data.length >>> 2;
+
+    for (let i = 0; i < data.length; i += 4) {
+      // Weighted perceptual luminance; alpha-blended over white if any transparency remains
+      const a = data[i + 3];
+      let lum;
+      if (a < 255) {
+        const alpha = a / 255;
+        const r = data[i] * alpha + 255 * (1 - alpha);
+        const g = data[i + 1] * alpha + 255 * (1 - alpha);
+        const b = data[i + 2] * alpha + 255 * (1 - alpha);
+        lum = (r * 77 + g * 150 + b * 29) >>> 8;
+      } else {
+        lum = (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >>> 8;
+      }
+      hist[lum]++;
+    }
+
+    const lowCut = Math.floor(totalPixels * 0.02);
+    const highCut = Math.floor(totalPixels * 0.98);
+    let acc = 0;
+    let lo = 0;
+    let hi = 255;
+    for (let v = 0; v < 256; v++) {
+      acc += hist[v];
+      if (acc >= lowCut) { lo = v; break; }
+    }
+    acc = 0;
+    for (let v = 0; v < 256; v++) {
+      acc += hist[v];
+      if (acc >= highCut) { hi = v; break; }
+    }
+
+    const span = Math.max(12, hi - lo);
+    const scale = 255 / span;
+
+    for (let i = 0; i < data.length; i += 4) {
+      const a = data[i + 3];
+      let lum;
+      if (a < 255) {
+        const alpha = a / 255;
+        const r = data[i] * alpha + 255 * (1 - alpha);
+        const g = data[i + 1] * alpha + 255 * (1 - alpha);
+        const b = data[i + 2] * alpha + 255 * (1 - alpha);
+        lum = (r * 77 + g * 150 + b * 29) >>> 8;
+      } else {
+        lum = (data[i] * 77 + data[i + 1] * 150 + data[i + 2] * 29) >>> 8;
+      }
+      let v = Math.round((lum - lo) * scale);
+      if (v < 0) v = 0;
+      else if (v > 255) v = 255;
+      // Mild S-curve push toward black/white to crisp fuzzy camera edges
+      v = v < 128 ? Math.round((v * v) / 128) : 255 - Math.round(((255 - v) * (255 - v)) / 128);
+      out[i] = v;
+      out[i + 1] = v;
+      out[i + 2] = v;
+      out[i + 3] = 255;
+    }
+    return out;
+  }
+
+  /**
+   * Draws a crop region (sx, sy, sw, sh) from source onto canvas with white fill + quiet-zone padding,
+   * then attempts native BarcodeDetector and jsQR (optionally with contrast stretch).
+   */
+  async function tryDecodeRegion(source, sx, sy, sw, sh, targetMaxDim, opts = {}) {
+    const {
+      canvas,
+      detector,
+      pad = 28,
+      contrastPass = false,
+      upscaleSmall = false,
+    } = opts;
+
+    const longest = Math.max(sw, sh);
+    if (longest < 16) return null;
+
+    let scale = Math.min(1, targetMaxDim / longest);
+    if (upscaleSmall && longest < 420) {
+      scale = Math.min(8, 720 / longest);
+    }
+
+    const dw = Math.max(1, Math.round(sw * scale));
+    const dh = Math.max(1, Math.round(sh * scale));
+    const cw = dw + pad * 2;
+    const ch = dh + pad * 2;
+
+    canvas.width = cw;
+    canvas.height = ch;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+    // Solid white background + quiet-zone margin (fixes transparent PNGs & zero-margin crops!)
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, cw, ch);
+    ctx.imageSmoothingEnabled = !(upscaleSmall && longest < 120);
+    ctx.drawImage(source, sx, sy, sw, sh, pad, pad, dw, dh);
+
+    // 1. Hardware BarcodeDetector on the clean padded canvas
+    if (detector) {
+      try {
+        const hits = await detector.detect(canvas);
+        if (hits && hits.length > 0 && hits[0].rawValue) {
+          return { text: hits[0].rawValue, engine: 'native' };
+        }
+      } catch (e) {}
+    }
+
+    // 2. Local jsQR (handles both normal & dark/inverted QRs)
+    if (typeof root.jsQR === 'function') {
+      const imgData = ctx.getImageData(0, 0, cw, ch);
+      const hit = root.jsQR(imgData.data, cw, ch, { inversionAttempts: 'attemptBoth' });
+      if (hit) {
+        const text = decodeJsQRText(hit);
+        if (text) return { text, engine: 'jsqr' };
+      }
+
+      // 3. Contrast-stretched pass for low-contrast / glare / colored / warm-light photos
+      if (contrastPass) {
+        const boosted = stretchContrastRGBA(imgData.data);
+        const hit2 = root.jsQR(boosted, cw, ch, { inversionAttempts: 'attemptBoth' });
+        if (hit2) {
+          const text = decodeJsQRText(hit2);
+          if (text) return { text, engine: 'jsqr-boost' };
+        }
+        // Also try BarcodeDetector on contrast-boosted canvas if available
+        if (detector) {
+          try {
+            ctx.putImageData(new ImageData(boosted, cw, ch), 0, 0);
+            const hits2 = await detector.detect(canvas);
+            if (hits2 && hits2.length > 0 && hits2[0].rawValue) {
+              return { text: hits2[0].rawValue, engine: 'native-boost' };
+            }
+          } catch (e) {}
+        }
+      }
+    }
+
+    return null;
+  }
+
+  let videoFrameTick = 0;
+
+  /**
+   * Decodes a QR code from live HTMLVideoElement OR static HTMLImageElement / ImageBitmap / Canvas.
+   */
+  async function decodeFromSource(source, workCanvas) {
+    const sw = source.videoWidth || source.naturalWidth || source.width || 0;
+    const sh = source.videoHeight || source.naturalHeight || source.height || 0;
+    if (!sw || !sh) return null;
+
+    const isVideo = typeof HTMLVideoElement !== 'undefined' && source instanceof HTMLVideoElement;
+    const detector = await getNativeDetector();
+    const canvas = workCanvas || document.createElement('canvas');
+
+    /* ----- FAST LIVE VIDEO PIPELINE ----- */
+    if (isVideo) {
+      if (detector) {
+        try {
+          const hits = await detector.detect(source);
+          if (hits && hits.length > 0 && hits[0].rawValue) {
+            return { text: hits[0].rawValue, engine: 'native' };
+          }
+        } catch (e) {}
+      }
+
+      if (typeof root.jsQR !== 'function') return null;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+      videoFrameTick = (videoFrameTick + 1) % 3;
+      if (videoFrameTick !== 0) {
+        const side = Math.min(sw, sh);
+        const roiSize = Math.round(side * 0.78);
+        const sx = Math.round((sw - roiSize) / 2);
+        const sy = Math.round((sh - roiSize) / 2);
+        const target = Math.min(480, roiSize);
+        if (canvas.width !== target || canvas.height !== target) {
+          canvas.width = target;
+          canvas.height = target;
+        }
+        ctx.drawImage(source, sx, sy, roiSize, roiSize, 0, 0, target, target);
+        const roiData = ctx.getImageData(0, 0, target, target);
+        const hit = root.jsQR(roiData.data, target, target, { inversionAttempts: 'dontInvert' });
+        if (hit) {
+          const text = decodeJsQRText(hit);
+          if (text) return { text, engine: 'jsqr' };
+        }
+        return null;
+      }
+
+      const ratio = Math.min(1, 640 / Math.max(sw, sh));
+      const dw = Math.max(1, Math.round(sw * ratio));
+      const dh = Math.max(1, Math.round(sh * ratio));
+      if (canvas.width !== dw || canvas.height !== dh) {
+        canvas.width = dw;
+        canvas.height = dh;
+      }
+      ctx.drawImage(source, 0, 0, dw, dh);
+      const imgData = ctx.getImageData(0, 0, dw, dh);
+      const res = root.jsQR(imgData.data, dw, dh, { inversionAttempts: 'attemptBoth' });
+      if (res) {
+        const text = decodeJsQRText(res);
+        if (text) return { text, engine: 'jsqr' };
+      }
+      return null;
+    }
+
+    /* ----- RESILIENT MULTI-PASS STATIC IMAGE PIPELINE ----- */
+    // Pass 0: Raw native BarcodeDetector (fast path on Chrome/Android)
+    if (detector) {
+      try {
+        const hits = await detector.detect(source);
+        if (hits && hits.length > 0 && hits[0].rawValue) {
+          return { text: hits[0].rawValue, engine: 'native' };
+        }
+      } catch (e) {}
+    }
+
+    const baseOpts = { canvas, detector, pad: 32 };
+
+    // Pass 1: White-backed padded full image @ high-res (1600px) — upscales tiny SVGs/thumbnails too!
+    let hit = await tryDecodeRegion(source, 0, 0, sw, sh, 1600, {
+      ...baseOpts,
+      upscaleSmall: true,
+      contrastPass: false,
+    });
+    if (hit) return hit;
+
+    // Pass 2: Medium scale (960px) WITH contrast boost (sweet spot for noisy/glare/warm phone photos)
+    hit = await tryDecodeRegion(source, 0, 0, sw, sh, 960, {
+      ...baseOpts,
+      contrastPass: true,
+    });
+    if (hit) return hit;
+
+    // Pass 3: Compact scale (520px) WITH contrast boost (smooths out monitor moiré & halftone print dots)
+    if (Math.max(sw, sh) > 560) {
+      hit = await tryDecodeRegion(source, 0, 0, sw, sh, 520, {
+        ...baseOpts,
+        pad: 24,
+        contrastPass: true,
+      });
+      if (hit) return hit;
+    }
+
+    // Pass 4: Smart center crops (recovers QRs surrounded by dense text, menus, keyboards, or app UI)
+    const centerCrops = [0.68, 0.46];
+    for (const frac of centerCrops) {
+      const cw = Math.round(sw * frac);
+      const ch = Math.round(sh * frac);
+      const cx = Math.round((sw - cw) / 2);
+      const cy = Math.round((sh - ch) / 2);
+      hit = await tryDecodeRegion(source, cx, cy, cw, ch, 900, {
+        ...baseOpts,
+        contrastPass: true,
+      });
+      if (hit) return hit;
+    }
+
+    // Pass 5: Tall phone screenshot slices (top / middle / bottom) OR overlapping 2x2 quadrants
+    const regions = [];
+    if (sh > sw * 1.45) {
+      // Portrait phone screenshot (e.g. 1170x2532)
+      const sliceH = Math.round(sh * 0.52);
+      regions.push([0, 0, sw, sliceH]);
+      regions.push([0, Math.round((sh - sliceH) / 2), sw, sliceH]);
+      regions.push([0, sh - sliceH, sw, sliceH]);
+    } else {
+      // Standard photo: 4 overlapping 60% quadrants
+      const qw = Math.round(sw * 0.6);
+      const qh = Math.round(sh * 0.6);
+      regions.push([0, 0, qw, qh]);
+      regions.push([sw - qw, 0, qw, qh]);
+      regions.push([0, sh - qh, qw, qh]);
+      regions.push([sw - qw, sh - qh, qw, qh]);
+    }
+
+    for (const [rx, ry, rw, rh] of regions) {
+      hit = await tryDecodeRegion(source, rx, ry, rw, rh, 840, {
+        ...baseOpts,
+        pad: 24,
+        contrastPass: true,
+      });
+      if (hit) return hit;
+    }
+
+    // Pass 6: Full native resolution (up to 2400px) for ultra-dense small QRs in 12MP–48MP photos
+    if (Math.max(sw, sh) > 1650) {
+      hit = await tryDecodeRegion(source, 0, 0, sw, sh, 2400, {
+        ...baseOpts,
+        contrastPass: false,
+      });
+      if (hit) return hit;
+    }
+
+    return null;
+  }
+
+  /**
+   * Decodes a QR code from a File / Blob image.
+   * Uses createImageBitmap when supported (proper EXIF orientation on iOS/Android camera photos)
+   * with clean fallback to HTMLImageElement for SVGs and older browsers.
+   */
+  async function decodeImageFile(file) {
+    // Try createImageBitmap first for raster photos (EXIF-aware, fast on iOS/Android!)
+    const isSvg = file.type === 'image/svg+xml' || /\.svg$/i.test(file.name || '');
+    if (!isSvg && typeof createImageBitmap === 'function') {
+      try {
+        const bitmap = await createImageBitmap(file);
+        const result = await decodeFromSource(bitmap);
+        return {
+          result,
+          image: bitmap,
+          cleanup: () => {
+            try { bitmap.close(); } catch (e) {}
+          },
+        };
+      } catch (e) {
+        // Fall through to HTMLImageElement
+      }
+    }
+
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = async () => {
+        try {
+          const result = await decodeFromSource(img);
+          resolve({ result, image: img, cleanup: () => URL.revokeObjectURL(url) });
+        } catch (err) {
+          URL.revokeObjectURL(url);
+          reject(err);
+        }
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        reject(new Error('Image load failed'));
+      };
+      img.src = url;
+    });
+  }
+
+  /* ========================================================================
+     STRUCTURED PAYLOAD PARSER (Wi-Fi, WhatsApp, URL, Email, Tel, vCard, Text)
+     ======================================================================== */
+
+  function unescapeWifi(str) {
+    return String(str || '').replace(/\\([\\;,:"])/g, '$1');
+  }
+
+  function parseWifiPayload(raw) {
+    const body = raw.slice(5);
+    const tokens = [];
+    let cur = '';
+    let esc = false;
+    for (let i = 0; i < body.length; i++) {
+      const ch = body[i];
+      if (esc) {
+        cur += '\\' + ch;
+        esc = false;
+      } else if (ch === '\\') {
+        esc = true;
+      } else if (ch === ';') {
+        tokens.push(cur);
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    if (cur) tokens.push(cur);
+
+    const out = { sec: 'WPA', ssid: '', pass: '', hidden: false };
+    for (const tok of tokens) {
+      const idx = tok.indexOf(':');
+      if (idx === -1) continue;
+      const k = tok.slice(0, idx).toUpperCase();
+      const v = unescapeWifi(tok.slice(idx + 1));
+      if (k === 'T') out.sec = v === 'WEP' ? 'WEP' : (v === 'nopass' || v === '' ? 'nopass' : 'WPA');
+      else if (k === 'S') out.ssid = v;
+      else if (k === 'P') out.pass = v;
+      else if (k === 'H') out.hidden = v.toLowerCase() === 'true';
+    }
+    return out;
+  }
+
+  function parseVCardPayload(raw) {
+    const out = { name: '', phone: '', email: '', org: '' };
+    const lines = raw.replace(/\r\n/g, '\n').split('\n');
+    for (const line of lines) {
+      const colon = line.indexOf(':');
+      if (colon === -1) continue;
+      const key = line.slice(0, colon).toUpperCase();
+      const val = line.slice(colon + 1).trim();
+      if (key === 'FN' || key.startsWith('FN;')) out.name = val;
+      else if ((key === 'N' || key.startsWith('N;')) && !out.name) {
+        out.name = val.split(';').filter(Boolean).reverse().join(' ');
+      } else if (key === 'TEL' || key.startsWith('TEL;')) {
+        if (!out.phone) out.phone = val;
+      } else if (key === 'EMAIL' || key.startsWith('EMAIL;')) {
+        if (!out.email) out.email = val;
+      } else if (key === 'ORG' || key.startsWith('ORG;')) {
+        out.org = val.replace(/;/g, ' · ');
+      }
+    }
+    return out;
+  }
+
+  function parseScannedPayload(rawText) {
+    const raw = String(rawText || '').trim();
+
+    if (/^WIFI:/i.test(raw)) {
+      const wifi = parseWifiPayload(raw);
+      return {
+        kind: 'wifi',
+        mode: 'wifi',
+        typeTag: 'wifi',
+        raw,
+        fields: { ssid: wifi.ssid, pass: wifi.pass, sec: wifi.sec, hidden: wifi.hidden },
+        meta: wifi,
+      };
+    }
+
+    if (/^BEGIN:VCARD/i.test(raw)) {
+      const vc = parseVCardPayload(raw);
+      return {
+        kind: 'vcard',
+        mode: 'contact',
+        typeTag: 'vcard',
+        raw,
+        fields: { sub: 'vcard', name: vc.name, phone: vc.phone, email: vc.email, org: vc.org },
+        meta: vc,
+      };
+    }
+
+    const waMatch = raw.match(/^https?:\/\/(?:wa\.me|api\.whatsapp\.com\/send)\/?(?:\?phone=)?(\d+)/i);
+    if (waMatch) {
+      let msg = '';
+      try {
+        const u = new URL(raw);
+        msg = u.searchParams.get('text') || '';
+      } catch (e) {}
+      return {
+        kind: 'wa',
+        mode: 'whatsapp',
+        typeTag: 'wa',
+        raw,
+        safeHref: raw,
+        fields: { sub: 'wa', phone: '+' + waMatch[1], msg },
+        meta: { phone: '+' + waMatch[1], msg },
+      };
+    }
+
+    if (/^https?:\/\//i.test(raw)) {
+      let safeHref = null;
+      try {
+        const parsed = new URL(raw);
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+          safeHref = parsed.href;
+        }
+      } catch (e) {}
+      return {
+        kind: 'url',
+        mode: 'text',
+        typeTag: 'url',
+        raw,
+        safeHref,
+        fields: { text: raw },
+        meta: { host: safeHref ? new URL(safeHref).host : raw },
+      };
+    }
+
+    if (/^www\.[a-z0-9-]+\.[a-z]{2,}/i.test(raw)) {
+      return {
+        kind: 'url',
+        mode: 'text',
+        typeTag: 'url',
+        raw,
+        safeHref: 'https://' + raw,
+        fields: { text: raw },
+        meta: { host: raw.split('/')[0] },
+      };
+    }
+
+    if (/^mailto:/i.test(raw) || /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(raw)) {
+      let to = raw.replace(/^mailto:/i, '');
+      let subject = '';
+      let body = '';
+      const qIdx = to.indexOf('?');
+      if (qIdx !== -1) {
+        const params = new URLSearchParams(to.slice(qIdx + 1));
+        subject = params.get('subject') || '';
+        body = params.get('body') || '';
+        to = to.slice(0, qIdx);
+      }
+      return {
+        kind: 'email',
+        mode: 'contact',
+        typeTag: 'email',
+        raw,
+        safeHref: `mailto:${to}`,
+        fields: { sub: 'email', to, subject, body },
+        meta: { to, subject, body },
+      };
+    }
+
+    if (/^tel:/i.test(raw) || /^\+?[0-9][0-9\s\-()]{7,18}$/.test(raw)) {
+      const cleaned = raw.replace(/^tel:/i, '').trim();
+      const dial = cleaned.replace(/[^0-9+]/g, '');
+      return {
+        kind: 'phone',
+        mode: 'whatsapp',
+        typeTag: 'phone',
+        raw,
+        safeHref: `tel:${dial}`,
+        fields: { sub: 'tel', phone: cleaned, msg: '' },
+        meta: { phone: cleaned },
+      };
+    }
+
+    return {
+      kind: 'text',
+      mode: 'text',
+      typeTag: 'text',
+      raw,
+      fields: { text: raw },
+      meta: {},
+    };
+  }
+
+  const api = {
+    getNativeDetector,
+    decodeFromSource,
+    decodeImageFile,
+    parseScannedPayload,
+    stretchContrastRGBA,
+  };
+
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = api;
+  }
+  root.QRScanner = api;
+})(typeof globalThis !== 'undefined' ? globalThis : window);
