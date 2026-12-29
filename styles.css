@@ -980,16 +980,15 @@ body[data-mode="scan"] .stage-rail {
 .scan-fallback-code {
   font-family: var(--font-mono);
   font-size: 10.5px;
-  letter-spacing: 0.03em;
+  line-height: 1.35;
+  letter-spacing: 0.02em;
   color: #8C867B;
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid rgba(255, 255, 255, 0.08);
-  padding: 3px 8px;
-  border-radius: 999px;
+  padding: 4px 10px;
+  border-radius: 10px;
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  word-break: break-word;
 }
 
 .scan-fallback-btns {

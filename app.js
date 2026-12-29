@@ -135,7 +135,9 @@
       pickPhoto: 'Fotoğraf Seç',
       cameraDeniedTitle: 'Kameraya erişilemedi',
       cameraDeniedDesc: 'Fotoğraf seçerek veya ekran görüntüsü yapıştırarak anında QR tarayabilirsin.',
-      cameraPermissionDesc: 'Tarayıcı ve telefon ayarlarından (Uygulama İzinleri → Kamera) kamera iznini açıp Tekrar Dene\'ye dokun; istersen fotoğraf seçerek hemen tarayabilirsin.',
+      cameraPermissionDesc: 'Adres çubuğunun solundaki kilit/ayar simgesinden qr.girisim.dev için Kamera iznini açıp sayfayı yenile; istersen fotoğraf seçerek hemen tarayabilirsin.',
+      cameraSystemDeniedDesc: 'Site izni açık ama Android sistem kamerayı engelliyor. Telefon Ayarları → Uygulamalar → Chrome → İzinler → Kamera ayarını ve üst menüdeki "Kamera erişimi" anahtarını kontrol et.',
+      cameraWebviewDeniedDesc: 'Uygulama içi tarayıcı (WhatsApp/Instagram vb.) veya ekran katmanı kamerayı engelliyor olabilir. Sağ üst menüden "Chrome\'da aç" ile dene veya fotoğraf seç.',
       cameraBusyTitle: 'Kamera şu an meşgul',
       cameraBusyDesc: 'Kamera başka bir uygulama tarafından kullanılıyor veya henüz hazırlanıyor. Diğer uygulamayı kapatıp Tekrar Dene\'ye dokun.',
       cameraNotFoundTitle: 'Kamera bulunamadı',
@@ -308,7 +310,9 @@
       pickPhoto: 'Pick Photo',
       cameraDeniedTitle: 'Camera unavailable',
       cameraDeniedDesc: 'Pick a photo or paste a screenshot to decode any QR code instantly.',
-      cameraPermissionDesc: 'Allow camera access in your browser and phone Settings (App Permissions → Camera), then tap Retry—or pick a photo to scan now.',
+      cameraPermissionDesc: 'Tap the tune/lock icon next to the address bar, set Camera to Allow for qr.girisim.dev, and reload—or pick a photo to scan now.',
+      cameraSystemDeniedDesc: 'Site permission is allowed, but Android OS is blocking camera access. Check Phone Settings → Apps → Chrome → Permissions → Camera and the Quick Settings "Camera access" privacy toggle.',
+      cameraWebviewDeniedDesc: 'An in-app browser (WhatsApp/Instagram) or screen overlay may be blocking the camera prompt. Choose "Open in Chrome" or pick a photo instead.',
       cameraBusyTitle: 'Camera is busy',
       cameraBusyDesc: 'Another app may be using the camera or it is still initializing. Close other camera apps and tap Retry.',
       cameraNotFoundTitle: 'No camera found',
@@ -2317,13 +2321,29 @@
       if (reqId !== scanner.reqId || state.mode !== 'scan' || scanner.lastParsed) return;
 
       const errName = (err && err.name) ? String(err.name) : 'CameraError';
+      const errMsg = (err && err.message) ? String(err.message).trim() : '';
+      let permState = '';
+      if (navigator.permissions && typeof navigator.permissions.query === 'function') {
+        try {
+          const perm = await navigator.permissions.query({ name: 'camera' });
+          if (perm && perm.state) permState = perm.state;
+        } catch (pe) {}
+      }
+      if (reqId !== scanner.reqId || state.mode !== 'scan' || scanner.lastParsed) return;
+
       let title = t('cameraDeniedTitle');
       let desc = t('cameraDeniedDesc');
       let showRetry = true;
 
       if (isPermissionCameraError(err)) {
         title = t('cameraDeniedTitle');
-        desc = t('cameraPermissionDesc');
+        if (permState === 'granted' || /system/i.test(errMsg)) {
+          desc = t('cameraSystemDeniedDesc');
+        } else if (permState === 'prompt' && !/dismiss/i.test(errMsg)) {
+          desc = t('cameraWebviewDeniedDesc');
+        } else {
+          desc = t('cameraPermissionDesc');
+        }
       } else if (isTransientHardwareError(err)) {
         title = t('cameraBusyTitle');
         desc = t('cameraBusyDesc');
@@ -2333,7 +2353,10 @@
         showRetry = false;
       }
 
-      showScanFallback(title, desc, showRetry, errName);
+      const diagParts = [errName];
+      if (errMsg && errMsg.toLowerCase() !== errName.toLowerCase()) diagParts.push(errMsg);
+      if (permState) diagParts.push(`perm:${permState}`);
+      showScanFallback(title, desc, showRetry, diagParts.join(' · '));
       dom.btnScanFlip.hidden = true;
     } finally {
       if (reqId === scanner.reqId) {
@@ -3342,7 +3365,7 @@
         }
       });
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=41', { updateViaCache: 'none' })
+        navigator.serviceWorker.register('./sw.js?v=42', { updateViaCache: 'none' })
           .then((reg) => { reg.update().catch(() => {}); })
           .catch(() => {});
       });
