@@ -36,13 +36,13 @@
     })();
   </script>
   <title>KARE — QR Tara &amp; Oluştur</title>
-  <link rel="manifest" href="./manifest.json?v=40">
+  <link rel="manifest" href="./manifest.json?v=41">
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles.css?v=40">
+  <link rel="stylesheet" href="./styles.css?v=41">
 </head>
 <body data-mode="home" data-sub="none">
   <div class="kare-instrument" id="kare-instrument">
@@ -184,6 +184,7 @@
           </div>
           <h2 class="scan-fallback-title" id="scan-fallback-title" data-i18n="cameraDeniedTitle">Kameraya erişilemedi</h2>
           <p class="scan-fallback-desc" id="scan-fallback-desc" data-i18n="cameraDeniedDesc">Fotoğraf seçerek veya ekran görüntüsü yapıştırarak anında QR tarayabilirsin.</p>
+          <span class="scan-fallback-code" id="scan-fallback-code" hidden></span>
           <div class="scan-fallback-btns">
             <button type="button" class="hw-key hw-key--vermilion" id="btn-fallback-photo" data-i18n="pickPhoto">Fotoğraf Seç</button>
             <button type="button" class="hw-key hw-key--dark" id="btn-fallback-retry" data-i18n="retry">Tekrar Dene</button>
@@ -744,9 +745,9 @@
   <div id="toast-stack" class="toast-stack" role="region" aria-label="Bildirimler"></div>
   <div id="sr-announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
 
-  <script defer src="./qr-engine.js?v=40"></script>
-  <script defer src="./jsqr.js?v=40"></script>
-  <script defer src="./qr-scanner.js?v=40"></script>
-  <script defer src="./app.js?v=40"></script>
+  <script defer src="./qr-engine.js?v=41"></script>
+  <script defer src="./jsqr.js?v=41"></script>
+  <script defer src="./qr-scanner.js?v=41"></script>
+  <script defer src="./app.js?v=41"></script>
 </body>
 </html>

@@ -135,6 +135,11 @@
       pickPhoto: 'Fotoğraf Seç',
       cameraDeniedTitle: 'Kameraya erişilemedi',
       cameraDeniedDesc: 'Fotoğraf seçerek veya ekran görüntüsü yapıştırarak anında QR tarayabilirsin.',
+      cameraPermissionDesc: 'Tarayıcı ve telefon ayarlarından (Uygulama İzinleri → Kamera) kamera iznini açıp Tekrar Dene\'ye dokun; istersen fotoğraf seçerek hemen tarayabilirsin.',
+      cameraBusyTitle: 'Kamera şu an meşgul',
+      cameraBusyDesc: 'Kamera başka bir uygulama tarafından kullanılıyor veya henüz hazırlanıyor. Diğer uygulamayı kapatıp Tekrar Dene\'ye dokun.',
+      cameraNotFoundTitle: 'Kamera bulunamadı',
+      cameraNotFoundDesc: 'Bu cihazda kullanılabilir kamera bulunamadı. Fotoğraf seçerek QR kod tarayabilirsin.',
       cameraInsecureTitle: 'Kamera için HTTPS gerekli',
       cameraInsecureDesc: 'Canlı kamera yalnızca HTTPS veya localhost üzerinde çalışır. Fotoğraf tarama her yerde çalışır.',
       scanAgain: '↻ Tekrar',
@@ -303,6 +308,11 @@
       pickPhoto: 'Pick Photo',
       cameraDeniedTitle: 'Camera unavailable',
       cameraDeniedDesc: 'Pick a photo or paste a screenshot to decode any QR code instantly.',
+      cameraPermissionDesc: 'Allow camera access in your browser and phone Settings (App Permissions → Camera), then tap Retry—or pick a photo to scan now.',
+      cameraBusyTitle: 'Camera is busy',
+      cameraBusyDesc: 'Another app may be using the camera or it is still initializing. Close other camera apps and tap Retry.',
+      cameraNotFoundTitle: 'No camera found',
+      cameraNotFoundDesc: 'No usable camera was detected on this device. You can still scan any QR code from a photo.',
       cameraInsecureTitle: 'HTTPS required for camera',
       cameraInsecureDesc: 'Live camera requires HTTPS or localhost. Photo decoding works anywhere.',
       scanAgain: '↻ Again',
@@ -430,6 +440,9 @@
     lastDecodeAt: 0,
     decoding: false,
     active: false,
+    starting: false,
+    lastStoppedAt: 0,
+    focusTimer: null,
     reqId: 0,
     busyPhoto: false,
     pickingPhoto: false,
@@ -490,6 +503,7 @@
     scanFallback: $('#scan-fallback'),
     scanFallbackTitle: $('#scan-fallback-title'),
     scanFallbackDesc: $('#scan-fallback-desc'),
+    scanFallbackCode: $('#scan-fallback-code'),
     btnFallbackPhoto: $('#btn-fallback-photo'),
     btnFallbackRetry: $('#btn-fallback-retry'),
 
@@ -1792,21 +1806,33 @@
      FULL-BLEED 60FPS CANVAS OPTICAL SCANNER (Zero White-Screen / Zero Jump)
      ======================================================================== */
 
+  function sleep(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
   function stopScannerCamera() {
     scanner.reqId++;
+    if (scanner.focusTimer) {
+      clearTimeout(scanner.focusTimer);
+      scanner.focusTimer = null;
+    }
     if (scanner.rafId) {
       cancelAnimationFrame(scanner.rafId);
       scanner.rafId = null;
     }
     scanner.decoding = false;
     scanner.active = false;
+    scanner.starting = false;
     scanner.torchOn = false;
     dom.btnScanTorch.hidden = true;
     dom.btnScanTorch.setAttribute('aria-pressed', 'false');
 
     if (scanner.stream) {
-      scanner.stream.getTracks().forEach((tr) => tr.stop());
+      scanner.stream.getTracks().forEach((tr) => {
+        try { tr.stop(); } catch (e) {}
+      });
       scanner.stream = null;
+      scanner.lastStoppedAt = Date.now();
     }
     scanner.track = null;
     dom.scanVideo.srcObject = null;
@@ -1884,9 +1910,13 @@
     dom.scanCanvas.classList.add('is-ready');
   }
 
-  function showScanFallback(title, desc, showRetry = true) {
+  function showScanFallback(title, desc, showRetry = true, errCode = '') {
     dom.scanFallbackTitle.textContent = title;
     dom.scanFallbackDesc.textContent = desc;
+    if (dom.scanFallbackCode) {
+      dom.scanFallbackCode.textContent = errCode || '';
+      dom.scanFallbackCode.hidden = !errCode;
+    }
     dom.btnFallbackRetry.hidden = !showRetry;
     dom.scanFallback.hidden = false;
     dom.scanReticle.classList.add('is-hidden');
@@ -1895,6 +1925,10 @@
 
   function hideScanFallback() {
     dom.scanFallback.hidden = true;
+    if (dom.scanFallbackCode) {
+      dom.scanFallbackCode.textContent = '';
+      dom.scanFallbackCode.hidden = true;
+    }
     dom.scanReticle.classList.remove('is-hidden');
     dom.stages.scan.classList.remove('has-fallback');
   }
@@ -2044,9 +2078,130 @@
     if (scanner.active) scanner.rafId = requestAnimationFrame(scanVideoLoop);
   }
 
+  function isPermissionCameraError(err) {
+    const name = err && err.name ? String(err.name) : '';
+    return name === 'NotAllowedError' || name === 'PermissionDeniedError' || name === 'SecurityError';
+  }
+
+  function isTransientHardwareError(err) {
+    const name = err && err.name ? String(err.name) : '';
+    return name === 'NotReadableError' || name === 'TrackStartError' || name === 'AbortError';
+  }
+
+  async function acquireCameraStream(facing, reqId) {
+    const stillValid = () => reqId === scanner.reqId && state.mode === 'scan' && !scanner.lastParsed;
+
+    // On Android Camera2 HAL, stopping an existing track releases the sensor asynchronously.
+    // Give the hardware a short breather before immediately re-opening (e.g. flip or retry).
+    const sinceStop = Date.now() - scanner.lastStoppedAt;
+    if (scanner.lastStoppedAt && sinceStop < 240) {
+      await sleep(240 - sinceStop);
+      if (!stillValid()) return null;
+    }
+
+    const attempts = [
+      {
+        video: {
+          facingMode: { ideal: facing },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
+        audio: false,
+      },
+      {
+        video: { facingMode: { ideal: facing } },
+        audio: false,
+      },
+      {
+        video: true,
+        audio: false,
+      },
+    ];
+
+    let lastErr = null;
+    for (let i = 0; i < attempts.length; i++) {
+      if (!stillValid()) return null;
+      try {
+        return await navigator.mediaDevices.getUserMedia(attempts[i]);
+      } catch (err) {
+        lastErr = err;
+        if (isPermissionCameraError(err)) throw err;
+        if (isTransientHardwareError(err)) {
+          await sleep(300);
+        }
+      }
+    }
+
+    // Final Android multi-lens fallback: enumerate real videoinput devices and try explicit deviceId
+    // (recovers Samsung/Xiaomi/Redmi/Oppo devices where default facingMode binds to an auxiliary lens).
+    if (stillValid() && typeof navigator.mediaDevices.enumerateDevices === 'function') {
+      try {
+        const devs = await navigator.mediaDevices.enumerateDevices();
+        const cams = devs.filter((d) => d.kind === 'videoinput' && d.deviceId);
+        if (cams.length) {
+          const wantRear = facing === 'environment';
+          const scoreCam = (cam) => {
+            const lbl = (cam.label || '').toLowerCase();
+            let s = 0;
+            if (wantRear) {
+              if (/back|rear|environment|arka/.test(lbl)) s += 10;
+              if (/front|user|selfie|ön/.test(lbl)) s -= 10;
+              // Prefer main rear lens (camera 0) over wide/macro/depth/tele auxiliary lenses
+              if (/camera2\s*0|facing back/.test(lbl)) s += 4;
+              if (/wide|ultra|macro|depth|tele|bokeh|virtual/.test(lbl)) s -= 5;
+            } else {
+              if (/front|user|selfie|ön/.test(lbl)) s += 10;
+              if (/back|rear|environment|arka/.test(lbl)) s -= 10;
+            }
+            return s;
+          };
+          cams.sort((a, b) => scoreCam(b) - scoreCam(a));
+
+          for (const cam of cams) {
+            if (!stillValid()) return null;
+            if (isTransientHardwareError(lastErr)) await sleep(280);
+            try {
+              return await navigator.mediaDevices.getUserMedia({
+                video: { deviceId: { exact: cam.deviceId } },
+                audio: false,
+              });
+            } catch (err) {
+              lastErr = err;
+              if (isPermissionCameraError(err)) throw err;
+            }
+          }
+        }
+      } catch (enumErr) {
+        if (isPermissionCameraError(enumErr)) throw enumErr;
+      }
+    }
+
+    throw lastErr || new Error('Camera unavailable');
+  }
+
+  async function waitBrieflyIfHidden(maxMs = 450) {
+    if (!document.hidden) return true;
+    return new Promise((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        document.removeEventListener('visibilitychange', onVis);
+        clearTimeout(timer);
+        resolve(!document.hidden);
+      };
+      const onVis = () => {
+        if (!document.hidden) finish();
+      };
+      const timer = setTimeout(finish, maxMs);
+      document.addEventListener('visibilitychange', onVis);
+    });
+  }
+
   async function startScannerCamera() {
     stopScannerCamera();
     const reqId = ++scanner.reqId;
+    scanner.starting = true;
     scanner.lastParsed = null;
 
     clearScanCanvas();
@@ -2056,76 +2211,86 @@
     hideScanFallback();
 
     if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+      scanner.starting = false;
       const insecure = location.protocol === 'file:' || (location.protocol === 'http:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1');
       showScanFallback(
         insecure ? t('cameraInsecureTitle') : t('cameraDeniedTitle'),
         insecure ? t('cameraInsecureDesc') : t('cameraDeniedDesc'),
-        false
+        false,
+        insecure ? 'InsecureContext' : 'MediaDevicesUnsupported'
       );
       dom.btnScanFlip.hidden = true;
       return;
     }
 
+    let openedStream = null;
     try {
-      let stream;
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: { ideal: scanner.facing },
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
-          },
-          audio: false,
-        });
-      } catch (constraintErr) {
-        if (constraintErr && (constraintErr.name === 'NotAllowedError' || constraintErr.name === 'PermissionDeniedError')) {
-          throw constraintErr;
-        }
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: scanner.facing } },
-          audio: false,
-        });
-      }
+      openedStream = await acquireCameraStream(scanner.facing, reqId);
+      if (!openedStream) return;
 
-      if (reqId !== scanner.reqId || state.mode !== 'scan' || scanner.lastParsed) {
-        stream.getTracks().forEach((tr) => tr.stop());
+      // On Android, dismissing the OS permission dialog can resolve getUserMedia a beat before
+      // document.hidden switches back to false; wait briefly before deciding the app is backgrounded.
+      const visible = await waitBrieflyIfHidden(450);
+      if (!visible || reqId !== scanner.reqId || state.mode !== 'scan' || scanner.lastParsed) {
+        openedStream.getTracks().forEach((tr) => { try { tr.stop(); } catch (e) {} });
+        scanner.lastStoppedAt = Date.now();
         return;
       }
 
-      scanner.stream = stream;
-      scanner.track = stream.getVideoTracks()[0] || null;
+      scanner.stream = openedStream;
+      scanner.track = openedStream.getVideoTracks()[0] || null;
+      openedStream = null;
+
+      if (scanner.track) {
+        scanner.track.addEventListener('ended', () => {
+          if (reqId === scanner.reqId && scanner.active && state.mode === 'scan' && !document.hidden) {
+            scanner.active = false;
+          }
+        }, { once: true });
+      }
 
       dom.scanVideo.muted = true;
+      dom.scanVideo.setAttribute('muted', '');
       dom.scanVideo.playsInline = true;
       dom.scanVideo.setAttribute('playsinline', '');
       dom.scanVideo.setAttribute('webkit-playsinline', '');
-      dom.scanVideo.srcObject = stream;
+      dom.scanVideo.srcObject = scanner.stream;
 
       try {
         await dom.scanVideo.play();
       } catch (playErr) {
         await new Promise((resolve) => {
-          dom.scanVideo.addEventListener('loadedmetadata', () => {
+          const tryResume = () => {
             dom.scanVideo.play().catch(() => {}).finally(resolve);
-          }, { once: true });
-          setTimeout(resolve, 600);
+          };
+          dom.scanVideo.addEventListener('loadedmetadata', tryResume, { once: true });
+          dom.scanVideo.addEventListener('canplay', tryResume, { once: true });
+          setTimeout(resolve, 700);
         });
       }
 
       if (reqId !== scanner.reqId || state.mode !== 'scan' || scanner.lastParsed) {
-        stream.getTracks().forEach((tr) => tr.stop());
+        stopScannerCamera();
         return;
       }
 
-      if (scanner.track && typeof scanner.track.getCapabilities === 'function') {
-        const caps = scanner.track.getCapabilities();
-        dom.btnScanTorch.hidden = !caps || !caps.torch;
-        if (caps && Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
-          scanner.track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+      // Isolate optional camera capability queries so OEM Android quirks can never fail a live stream
+      try {
+        if (scanner.track && typeof scanner.track.getCapabilities === 'function') {
+          const caps = scanner.track.getCapabilities();
+          dom.btnScanTorch.hidden = !caps || !caps.torch;
+          if (caps && Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
+            scanner.track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+          }
+        } else {
+          dom.btnScanTorch.hidden = true;
         }
+      } catch (capErr) {
+        dom.btnScanTorch.hidden = true;
       }
 
       scanner.active = true;
+      scanner.starting = false;
       hideScanFallback();
 
       try {
@@ -2138,9 +2303,42 @@
 
       scanner.rafId = requestAnimationFrame(scanVideoLoop);
     } catch (err) {
+      if (openedStream) {
+        openedStream.getTracks().forEach((tr) => { try { tr.stop(); } catch (e) {} });
+        scanner.lastStoppedAt = Date.now();
+      }
+      if (scanner.stream && reqId === scanner.reqId) {
+        scanner.stream.getTracks().forEach((tr) => { try { tr.stop(); } catch (e) {} });
+        scanner.stream = null;
+        scanner.track = null;
+        dom.scanVideo.srcObject = null;
+        scanner.lastStoppedAt = Date.now();
+      }
       if (reqId !== scanner.reqId || state.mode !== 'scan' || scanner.lastParsed) return;
-      showScanFallback(t('cameraDeniedTitle'), t('cameraDeniedDesc'), true);
+
+      const errName = (err && err.name) ? String(err.name) : 'CameraError';
+      let title = t('cameraDeniedTitle');
+      let desc = t('cameraDeniedDesc');
+      let showRetry = true;
+
+      if (isPermissionCameraError(err)) {
+        title = t('cameraDeniedTitle');
+        desc = t('cameraPermissionDesc');
+      } else if (isTransientHardwareError(err)) {
+        title = t('cameraBusyTitle');
+        desc = t('cameraBusyDesc');
+      } else if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
+        title = t('cameraNotFoundTitle');
+        desc = t('cameraNotFoundDesc');
+        showRetry = false;
+      }
+
+      showScanFallback(title, desc, showRetry, errName);
       dom.btnScanFlip.hidden = true;
+    } finally {
+      if (reqId === scanner.reqId) {
+        scanner.starting = false;
+      }
     }
   }
 
@@ -3072,26 +3270,43 @@
       }
     });
 
-    // Zero camera leaks & mobile gallery picker focus-race protection
+    // Zero camera leaks & Android permission-dialog / gallery-picker focus-race protection
     const resumeAfterFocus = () => {
       if (state.mode !== 'scan' || document.hidden) return;
+      // Never collide with an already in-flight getUserMedia() / permission prompt!
+      if (scanner.starting || scanner.active) return;
+
       if (scanner.pickingPhoto) {
-        setTimeout(() => {
+        clearTimeout(scanner.focusTimer);
+        scanner.focusTimer = setTimeout(() => {
+          scanner.focusTimer = null;
           scanner.pickingPhoto = false;
-          if (state.mode === 'scan' && state.sub === 'none' && !document.hidden && !scanner.busyPhoto && !scanner.lastParsed && !scanner.active) {
+          if (state.mode === 'scan' && state.sub === 'none' && !document.hidden && !scanner.busyPhoto && !scanner.lastParsed && !scanner.active && !scanner.starting) {
             startScannerCamera();
           }
         }, 650);
         return;
       }
-      if (state.sub === 'none' && !scanner.busyPhoto && !scanner.lastParsed && !scanner.active) {
-        startScannerCamera();
-      }
+
+      // Coalesce back-to-back visibilitychange + focus events on Android
+      clearTimeout(scanner.focusTimer);
+      scanner.focusTimer = setTimeout(() => {
+        scanner.focusTimer = null;
+        if (state.mode === 'scan' && state.sub === 'none' && !document.hidden && !scanner.busyPhoto && !scanner.lastParsed && !scanner.active && !scanner.starting) {
+          startScannerCamera();
+        }
+      }, 140);
     };
     document.addEventListener('visibilitychange', () => {
       if (state.mode !== 'scan') return;
-      if (document.hidden) stopScannerCamera();
-      else resumeAfterFocus();
+      if (document.hidden) {
+        // Only stop an already-open stream; do NOT abort an in-flight Android OS permission dialog
+        if (scanner.stream || scanner.active) {
+          stopScannerCamera();
+        }
+      } else {
+        resumeAfterFocus();
+      }
     });
     window.addEventListener('focus', resumeAfterFocus);
 
@@ -3127,7 +3342,7 @@
         }
       });
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=40', { updateViaCache: 'none' })
+        navigator.serviceWorker.register('./sw.js?v=41', { updateViaCache: 'none' })
           .then((reg) => { reg.update().catch(() => {}); })
           .catch(() => {});
       });
