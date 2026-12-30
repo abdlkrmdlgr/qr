@@ -1,13 +1,13 @@
-const CACHE_NAME = 'kare-qr-v25';
+const CACHE_NAME = 'kare-qr-v26';
 const APP_SHELL = [
   './',
   './index.html',
-  './styles.css?v=42',
-  './qr-engine.js?v=42',
-  './jsqr.js?v=42',
-  './qr-scanner.js?v=42',
-  './app.js?v=42',
-  './manifest.json?v=42',
+  './styles.css?v=43',
+  './qr-engine.js?v=43',
+  './jsqr.js?v=43',
+  './qr-scanner.js?v=43',
+  './app.js?v=43',
+  './manifest.json?v=43',
   './icons/icon.svg',
   './icons/icon-maskable.svg',
   './icons/icon-192.png',

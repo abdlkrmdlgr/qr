@@ -106,6 +106,10 @@
       typeVcard: 'Kişi',
       typeEmail: 'E-posta',
       typePhone: 'Telefon',
+      typeSms: 'SMS',
+      typeGeo: 'Konum',
+      typeEvent: 'Etkinlik',
+      typeIban: 'IBAN',
       forceTextHint: 'Düz metin',
 
       // Style Tray
@@ -152,6 +156,11 @@
       copyWifiSsid: 'Ağ Adını Kopyala',
       callNumber: 'Numarayı Ara',
       sendEmail: 'E-posta Gönder',
+      sendSms: 'SMS Gönder',
+      openMap: 'Haritada Aç',
+      addCalendar: 'Takvime Ekle (.ics)',
+      copyIban: "IBAN'ı Kopyala",
+      searchWeb: "Web'de Ara",
       downloadVcard: 'Kişiyi Kaydet (.vcf)',
       copyText: 'Metni Kopyala',
       kvSsid: 'Ağ Adı',
@@ -160,6 +169,12 @@
       kvPhone: 'Telefon',
       kvEmail: 'E-posta',
       kvOrg: 'Şirket',
+      kvMessage: 'Mesaj',
+      kvSubject: 'Konu',
+      kvCoords: 'Koordinat',
+      kvLocation: 'Konum',
+      kvEvent: 'Etkinlik',
+      kvIban: 'IBAN',
       wifiOpen: 'Şifresiz',
 
       // History & Settings
@@ -202,6 +217,8 @@
       toastDownloadedPng: 'PNG (1024px) indirildi',
       toastDownloadedSvg: 'SVG vektör indirildi',
       toastVcardDownloaded: 'Kişi kartı (.vcf) indirildi',
+      toastEventDownloaded: 'Etkinlik (.ics) indirildi',
+      toastIbanCopied: 'IBAN kopyalandı',
       toastSaved: 'Geçmişe kaydedildi',
       toastPinned: 'Sabitlendi',
       toastUnpinned: 'Sabitleme kaldırıldı',
@@ -283,6 +300,10 @@
       typeVcard: 'Contact',
       typeEmail: 'Email',
       typePhone: 'Phone',
+      typeSms: 'SMS',
+      typeGeo: 'Location',
+      typeEvent: 'Event',
+      typeIban: 'IBAN',
       forceTextHint: 'Plain text',
 
       paletteUpper: 'COLOR PALETTE',
@@ -327,6 +348,11 @@
       copyWifiSsid: 'Copy Network Name',
       callNumber: 'Call Number',
       sendEmail: 'Send Email',
+      sendSms: 'Send SMS',
+      openMap: 'Open in Maps',
+      addCalendar: 'Add to Calendar (.ics)',
+      copyIban: 'Copy IBAN',
+      searchWeb: 'Search Web',
       downloadVcard: 'Save Contact (.vcf)',
       copyText: 'Copy Text',
       kvSsid: 'Network',
@@ -335,6 +361,12 @@
       kvPhone: 'Phone',
       kvEmail: 'Email',
       kvOrg: 'Organization',
+      kvMessage: 'Message',
+      kvSubject: 'Subject',
+      kvCoords: 'Coordinates',
+      kvLocation: 'Location',
+      kvEvent: 'Event',
+      kvIban: 'IBAN',
       wifiOpen: 'Open',
 
       pinnedUpper: 'PINNED',
@@ -375,6 +407,8 @@
       toastDownloadedPng: 'PNG (1024px) downloaded',
       toastDownloadedSvg: 'SVG vector downloaded',
       toastVcardDownloaded: 'Contact (.vcf) downloaded',
+      toastEventDownloaded: 'Event (.ics) downloaded',
+      toastIbanCopied: 'IBAN copied',
       toastSaved: 'Saved to History',
       toastPinned: 'Pinned',
       toastUnpinned: 'Unpinned',
@@ -655,6 +689,7 @@
     btnDetailLabelSave: $('#btn-detail-label-save'),
     detailRawCode: $('#detail-raw-code'),
     btnDetailCopy: $('#btn-detail-copy'),
+    btnDetailAction: $('#btn-detail-action'),
     btnDetailFsBtn: $('#btn-detail-fs-btn'),
     btnDetailShare: $('#btn-detail-share'),
     btnDetailPng: $('#btn-detail-png'),
@@ -1105,7 +1140,7 @@
     if (!raw || !raw.payload) return null;
     let type = raw.type || raw.typeTag || 'text';
     if (type === 'wa') type = 'whatsapp';
-    if (!['url', 'text', 'wifi', 'whatsapp', 'vcard', 'email', 'phone'].includes(type)) {
+    if (!['url', 'text', 'wifi', 'whatsapp', 'vcard', 'email', 'phone', 'sms', 'geo', 'event', 'iban'].includes(type)) {
       type = 'text';
     }
     const source = raw.source === 'scan' || raw.source === 'scanned' ? 'scanned' : 'created';
@@ -1233,6 +1268,10 @@
       vcard: 'typeVcard',
       email: 'typeEmail',
       phone: 'typePhone',
+      sms: 'typeSms',
+      geo: 'typeGeo',
+      event: 'typeEvent',
+      iban: 'typeIban',
     };
     return t(map[type] || 'typeText');
   }
@@ -1258,7 +1297,13 @@
       }
     }
     if (entry.type === 'email' && f.to) return f.to;
-    if ((entry.type === 'whatsapp' || entry.type === 'phone') && f.phone) return f.phone;
+    if ((entry.type === 'whatsapp' || entry.type === 'phone' || entry.type === 'sms') && f.phone) return f.phone;
+    if (QRScanner && (entry.type === 'event' || entry.type === 'geo' || entry.type === 'iban')) {
+      const p = QRScanner.parseScannedPayload(entry.payload);
+      if (entry.type === 'event' && p.meta && p.meta.summary) return p.meta.summary;
+      if (entry.type === 'geo' && p.meta) return p.meta.query || `${p.meta.lat}, ${p.meta.lng}`;
+      if (entry.type === 'iban' && p.meta && p.meta.formatted) return p.meta.formatted;
+    }
 
     const raw = entry.payload || '';
     if (/^https?:\/\//i.test(raw)) {
@@ -1937,6 +1982,71 @@
     dom.stages.scan.classList.remove('has-fallback');
   }
 
+  function getSmartAction(parsed) {
+    if (!parsed) return { label: t('copyText'), hasAction: false, kind: 'text' };
+    if (parsed.kind === 'url' && parsed.safeHref) return { label: t('openLink'), hasAction: true, kind: 'url' };
+    if (parsed.kind === 'wa' && parsed.safeHref) return { label: t('openWhatsapp'), hasAction: true, kind: 'wa' };
+    if (parsed.kind === 'phone' && parsed.safeHref) return { label: t('callNumber'), hasAction: true, kind: 'phone' };
+    if (parsed.kind === 'email' && parsed.safeHref) return { label: t('sendEmail'), hasAction: true, kind: 'email' };
+    if (parsed.kind === 'sms' && parsed.safeHref) return { label: t('sendSms'), hasAction: true, kind: 'sms' };
+    if (parsed.kind === 'geo' && parsed.safeHref) return { label: t('openMap'), hasAction: true, kind: 'geo' };
+    if (parsed.kind === 'event' && (parsed.icsText || parsed.raw)) return { label: t('addCalendar'), hasAction: true, kind: 'event' };
+    if (parsed.kind === 'vcard') return { label: t('downloadVcard'), hasAction: true, kind: 'vcard' };
+    if (parsed.kind === 'wifi') {
+      return {
+        label: parsed.meta && parsed.meta.pass ? t('copyWifiPass') : t('copyWifiSsid'),
+        hasAction: true,
+        kind: 'wifi',
+      };
+    }
+    if (parsed.kind === 'iban') return { label: t('copyIban'), hasAction: true, kind: 'iban' };
+    return { label: t('copyText'), hasAction: false, kind: 'text' };
+  }
+
+  function executeSmartAction(parsed) {
+    if (!parsed) return;
+    if ((parsed.kind === 'url' || parsed.kind === 'wa' || parsed.kind === 'geo') && parsed.safeHref) {
+      const opened = window.open(parsed.safeHref, '_blank', 'noopener,noreferrer');
+      if (!opened) window.location.href = parsed.safeHref;
+    } else if ((parsed.kind === 'phone' || parsed.kind === 'email' || parsed.kind === 'sms') && parsed.safeHref) {
+      window.location.href = parsed.safeHref;
+    } else if (parsed.kind === 'wifi') {
+      const val = (parsed.meta && (parsed.meta.pass || parsed.meta.ssid)) || parsed.raw;
+      navigator.clipboard?.writeText(val).then(() => {
+        showToast(parsed.meta && parsed.meta.pass ? t('toastWifiPassCopied') : t('toastCopiedText'));
+      }).catch(() => {});
+    } else if (parsed.kind === 'iban') {
+      const val = (parsed.meta && parsed.meta.iban) || parsed.raw;
+      navigator.clipboard?.writeText(val).then(() => showToast(t('toastIbanCopied'))).catch(() => {});
+    } else if (parsed.kind === 'vcard') {
+      const blob = new Blob([parsed.vcfText || parsed.raw], { type: 'text/vcard;charset=utf-8' });
+      downloadBlob(blob, slugFilename((parsed.meta && parsed.meta.name) || 'contact', 'vcf'));
+      showToast(t('toastVcardDownloaded'));
+    } else if (parsed.kind === 'event') {
+      const blob = new Blob([parsed.icsText || parsed.raw], { type: 'text/calendar;charset=utf-8' });
+      downloadBlob(blob, slugFilename((parsed.meta && parsed.meta.summary) || 'event', 'ics'));
+      showToast(t('toastEventDownloaded'));
+    } else {
+      navigator.clipboard?.writeText(parsed.raw).then(() => showToast(t('toastCopiedText'))).catch(() => {});
+    }
+  }
+
+  function appendResKvGrid(pairs) {
+    const valid = pairs.filter((pair) => pair && pair[1]);
+    if (!valid.length) return;
+    const grid = document.createElement('div');
+    grid.className = 'res-kv-grid';
+    valid.forEach(([k, v]) => {
+      const box = document.createElement('div');
+      box.className = 'res-kv-box';
+      const kl = document.createElement('span'); kl.className = 'res-kv-label'; kl.textContent = k;
+      const vl = document.createElement('span'); vl.className = 'res-kv-value'; vl.textContent = v;
+      box.append(kl, vl);
+      grid.appendChild(box);
+    });
+    dom.resBodyWell.appendChild(grid);
+  }
+
   function handleScanSuccess(rawText, sourceEl) {
     if (!QRScanner) return;
     const parsed = QRScanner.parseScannedPayload(rawText);
@@ -1997,21 +2107,11 @@
       rawEl.textContent = parsed.raw;
       dom.resBodyWell.append(row, rawEl);
     } else if (parsed.kind === 'wifi') {
-      const grid = document.createElement('div');
-      grid.className = 'res-kv-grid';
-      [
+      appendResKvGrid([
         [t('kvSsid'), parsed.meta.ssid || '—'],
         [t('kvPass'), parsed.meta.pass || t('wifiOpen')],
         [t('kvSec'), parsed.meta.sec || 'WPA'],
-      ].forEach(([k, v]) => {
-        const box = document.createElement('div');
-        box.className = 'res-kv-box';
-        const kl = document.createElement('span'); kl.className = 'res-kv-label'; kl.textContent = k;
-        const vl = document.createElement('span'); vl.className = 'res-kv-value'; vl.textContent = v;
-        box.append(kl, vl);
-        grid.appendChild(box);
-      });
-      dom.resBodyWell.appendChild(grid);
+      ]);
     } else if (parsed.kind === 'vcard') {
       if (parsed.meta.name) {
         const nm = document.createElement('div');
@@ -2019,21 +2119,45 @@
         nm.textContent = parsed.meta.name;
         dom.resBodyWell.appendChild(nm);
       }
-      const grid = document.createElement('div');
-      grid.className = 'res-kv-grid';
-      [
-        parsed.meta.org && [t('kvOrg'), parsed.meta.org],
-        parsed.meta.phone && [t('kvPhone'), parsed.meta.phone],
-        parsed.meta.email && [t('kvEmail'), parsed.meta.email],
-      ].filter(Boolean).forEach(([k, v]) => {
-        const box = document.createElement('div');
-        box.className = 'res-kv-box';
-        const kl = document.createElement('span'); kl.className = 'res-kv-label'; kl.textContent = k;
-        const vl = document.createElement('span'); vl.className = 'res-kv-value'; vl.textContent = v;
-        box.append(kl, vl);
-        grid.appendChild(box);
-      });
-      if (grid.children.length) dom.resBodyWell.appendChild(grid);
+      appendResKvGrid([
+        [t('kvOrg'), parsed.meta.org],
+        [t('kvPhone'), parsed.meta.phone],
+        [t('kvEmail'), parsed.meta.email],
+      ]);
+    } else if (parsed.kind === 'email') {
+      appendResKvGrid([
+        [t('kvEmail'), parsed.meta.to],
+        [t('kvSubject'), parsed.meta.subject],
+        [t('kvMessage'), parsed.meta.body],
+      ]);
+    } else if (parsed.kind === 'sms') {
+      appendResKvGrid([
+        [t('kvPhone'), parsed.meta.phone],
+        [t('kvMessage'), parsed.meta.body],
+      ]);
+    } else if (parsed.kind === 'geo') {
+      appendResKvGrid([
+        [t('kvLocation'), parsed.meta.query],
+        [t('kvCoords'), `${parsed.meta.lat}, ${parsed.meta.lng}`],
+      ]);
+    } else if (parsed.kind === 'event') {
+      if (parsed.meta.summary) {
+        const nm = document.createElement('div');
+        nm.className = 'res-primary-title';
+        nm.textContent = parsed.meta.summary;
+        dom.resBodyWell.appendChild(nm);
+      }
+      appendResKvGrid([
+        [t('kvLocation'), parsed.meta.location],
+      ]);
+      if (!parsed.meta.summary && !parsed.meta.location) {
+        const rawEl = document.createElement('div');
+        rawEl.className = 'res-raw-block';
+        rawEl.textContent = parsed.raw;
+        dom.resBodyWell.appendChild(rawEl);
+      }
+    } else if (parsed.kind === 'iban') {
+      appendResKvGrid([[t('kvIban'), parsed.meta.formatted]]);
     } else {
       const rawEl = document.createElement('div');
       rawEl.className = 'res-raw-block';
@@ -2041,14 +2165,9 @@
       dom.resBodyWell.appendChild(rawEl);
     }
 
-    let cta = t('copyText');
-    if (parsed.kind === 'url' && parsed.safeHref) cta = t('openLink');
-    else if (parsed.kind === 'wa' && parsed.safeHref) cta = t('openWhatsapp');
-    else if (parsed.kind === 'wifi') cta = parsed.meta.pass ? t('copyWifiPass') : t('copyWifiSsid');
-    else if (parsed.kind === 'phone' && parsed.safeHref) cta = t('callNumber');
-    else if (parsed.kind === 'email' && parsed.safeHref) cta = t('sendEmail');
-    else if (parsed.kind === 'vcard') cta = t('downloadVcard');
-    dom.btnResPrimary.textContent = cta;
+    const action = getSmartAction(parsed);
+    dom.btnResPrimary.textContent = action.label;
+    dom.btnResCopy.textContent = action.hasAction ? t('copy') : t('searchWeb');
 
     setSub('result');
   }
@@ -2494,21 +2613,32 @@
      VAULT (KASA) LIST + IN-VAULT SPECIMEN DETAIL
      ======================================================================== */
 
-  function openVaultDetail(entry, opts = {}) {
-    const { focusLabel = false } = opts;
+  function openVaultDetail(entry) {
     if (state.activeCartridge !== 'vault') {
       openCartridge('vault');
+    }
+    if (document.activeElement && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)) {
+      document.activeElement.blur();
     }
     state.detailEntryId = entry.id;
     dom.vaultListView.hidden = true;
     dom.vaultBottomDock.hidden = true;
     dom.vaultDetailView.hidden = false;
 
+    const parsed = QRScanner ? QRScanner.parseScannedPayload(entry.payload) : null;
+    const action = getSmartAction(parsed);
+
     const srcLabel = entry.source === 'scanned' ? t('sourceScanned') : t('sourceCreated');
     dom.detailMetaLabel.textContent = `${typeLabel(entry.type).toUpperCase()} · ${srcLabel} · ${formatTimeShort(entry.updatedAt)}`;
     dom.detailTitleLabel.textContent = deriveSmartTitle(entry);
     dom.inDetailLabel.value = entry.label || '';
     dom.detailRawCode.textContent = entry.payload;
+
+    if (dom.btnDetailAction) {
+      dom.btnDetailAction.hidden = !action.hasAction;
+      if (action.hasAction) dom.btnDetailAction.textContent = action.label;
+      dom.btnDetailShare.classList.toggle('hw-key--vermilion', !action.hasAction);
+    }
 
     try {
       const qr = QREngine.generateQR(entry.payload, entry.style.ec || 'M');
@@ -2525,13 +2655,6 @@
     } catch (e) {}
 
     dom.btnDetailPin.textContent = entry.pinned ? t('pinned') : t('pin');
-
-    if (focusLabel) {
-      setTimeout(() => {
-        dom.inDetailLabel.focus();
-        dom.inDetailLabel.select();
-      }, 280);
-    }
   }
 
   function closeVaultDetail() {
@@ -2648,7 +2771,7 @@
     labelBtn.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>';
     labelBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      openVaultDetail(entry, { focusLabel: true });
+      openVaultDetail(entry);
     });
 
     const pinBtn = document.createElement('button');
@@ -3024,24 +3147,7 @@
     dom.btnResAgain.addEventListener('click', resumeScan);
 
     dom.btnResPrimary.addEventListener('click', () => {
-      const p = scanner.lastParsed;
-      if (!p) return;
-      if ((p.kind === 'url' || p.kind === 'wa') && p.safeHref) {
-        window.open(p.safeHref, '_blank', 'noopener,noreferrer');
-      } else if ((p.kind === 'phone' || p.kind === 'email') && p.safeHref) {
-        window.location.href = p.safeHref;
-      } else if (p.kind === 'wifi') {
-        const val = p.meta.pass || p.meta.ssid || p.raw;
-        navigator.clipboard?.writeText(val).then(() => {
-          showToast(p.meta.pass ? t('toastWifiPassCopied') : t('toastCopiedText'));
-        }).catch(() => {});
-      } else if (p.kind === 'vcard') {
-        const blob = new Blob([p.raw], { type: 'text/vcard;charset=utf-8' });
-        downloadBlob(blob, slugFilename(p.meta.name || 'contact', 'vcf'));
-        showToast(t('toastVcardDownloaded'));
-      } else {
-        navigator.clipboard?.writeText(p.raw).then(() => showToast(t('toastCopiedText'))).catch(() => {});
-      }
+      executeSmartAction(scanner.lastParsed);
     });
 
     // Polaroid Result inline label auto-save
@@ -3059,8 +3165,16 @@
     });
 
     dom.btnResCopy.addEventListener('click', () => {
-      if (!scanner.lastParsed) return;
-      navigator.clipboard?.writeText(scanner.lastParsed.raw).then(() => showToast(t('toastCopiedText'))).catch(() => {});
+      const p = scanner.lastParsed;
+      if (!p) return;
+      const action = getSmartAction(p);
+      if (!action.hasAction) {
+        const url = `https://www.google.com/search?q=${encodeURIComponent(p.raw)}`;
+        const opened = window.open(url, '_blank', 'noopener,noreferrer');
+        if (!opened) window.location.href = url;
+        return;
+      }
+      navigator.clipboard?.writeText(p.raw).then(() => showToast(t('toastCopiedText'))).catch(() => {});
     });
 
     dom.btnResEdit.addEventListener('click', () => {
@@ -3188,6 +3302,13 @@
       if (!e) return;
       navigator.clipboard?.writeText(e.payload).then(() => showToast(t('toastCopiedText'))).catch(() => {});
     });
+    if (dom.btnDetailAction) {
+      dom.btnDetailAction.addEventListener('click', () => {
+        const e = getDetail();
+        if (!e || !QRScanner) return;
+        executeSmartAction(QRScanner.parseScannedPayload(e.payload));
+      });
+    }
     dom.btnDetailShare.addEventListener('click', () => {
       const e = getDetail();
       if (!e) return;
@@ -3365,7 +3486,7 @@
         }
       });
       window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js?v=42', { updateViaCache: 'none' })
+        navigator.serviceWorker.register('./sw.js?v=43', { updateViaCache: 'none' })
           .then((reg) => { reg.update().catch(() => {}); })
           .catch(() => {});
       });

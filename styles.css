@@ -2442,6 +2442,13 @@ body.kb-viewport .cartridge--vault {
   overflow-y: auto;
 }
 
+.detail-smart-cta {
+  width: 100%;
+  min-block-size: 46px;
+  font-size: 14.5px;
+  font-weight: 700;
+}
+
 .detail-primary-rack {
   width: 100%;
   display: grid;

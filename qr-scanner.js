@@ -451,6 +451,135 @@
     return out;
   }
 
+  function parseMeCardPayload(raw) {
+    const body = raw.slice(7);
+    const out = { name: '', phone: '', email: '', org: '' };
+    const tokens = [];
+    let cur = '';
+    let esc = false;
+    for (let i = 0; i < body.length; i++) {
+      const ch = body[i];
+      if (esc) {
+        cur += ch;
+        esc = false;
+      } else if (ch === '\\') {
+        esc = true;
+      } else if (ch === ';') {
+        tokens.push(cur);
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    if (cur) tokens.push(cur);
+
+    for (const tok of tokens) {
+      const idx = tok.indexOf(':');
+      if (idx === -1) continue;
+      const k = tok.slice(0, idx).toUpperCase();
+      const v = tok.slice(idx + 1).trim();
+      if (!v) continue;
+      if (k === 'N') {
+        out.name = v.split(',').map((s) => s.trim()).filter(Boolean).reverse().join(' ');
+      } else if (k === 'TEL' && !out.phone) {
+        out.phone = v;
+      } else if (k === 'EMAIL' && !out.email) {
+        out.email = v;
+      } else if ((k === 'ORG' || k === 'NOTE') && !out.org) {
+        out.org = v;
+      }
+    }
+
+    const lines = ['BEGIN:VCARD', 'VERSION:3.0'];
+    if (out.name) lines.push(`FN:${out.name}`, `N:${out.name};;;;`);
+    if (out.org) lines.push(`ORG:${out.org}`);
+    if (out.phone) lines.push(`TEL;TYPE=CELL:${out.phone}`);
+    if (out.email) lines.push(`EMAIL:${out.email}`);
+    lines.push('END:VCARD');
+    return { ...out, vcfText: lines.join('\r\n') };
+  }
+
+  function parseMatMsgPayload(raw) {
+    const body = raw.slice(7);
+    const out = { to: '', subject: '', body: '' };
+    const tokens = [];
+    let cur = '';
+    let esc = false;
+    for (let i = 0; i < body.length; i++) {
+      const ch = body[i];
+      if (esc) {
+        cur += ch;
+        esc = false;
+      } else if (ch === '\\') {
+        esc = true;
+      } else if (ch === ';') {
+        tokens.push(cur);
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    if (cur) tokens.push(cur);
+    for (const tok of tokens) {
+      const idx = tok.indexOf(':');
+      if (idx === -1) continue;
+      const k = tok.slice(0, idx).toUpperCase();
+      const v = tok.slice(idx + 1).trim();
+      if (k === 'TO') out.to = v;
+      else if (k === 'SUB') out.subject = v;
+      else if (k === 'BODY') out.body = v;
+    }
+    return out;
+  }
+
+  function parseEventPayload(raw) {
+    const out = { summary: '', location: '', dtstart: '', dtend: '' };
+    const lines = raw.replace(/\r\n/g, '\n').split('\n');
+    for (const line of lines) {
+      const colon = line.indexOf(':');
+      if (colon === -1) continue;
+      const key = line.slice(0, colon).toUpperCase();
+      const val = line.slice(colon + 1).trim();
+      if (key === 'SUMMARY' || key.startsWith('SUMMARY;')) out.summary = val;
+      else if (key === 'LOCATION' || key.startsWith('LOCATION;')) out.location = val;
+      else if (key === 'DTSTART' || key.startsWith('DTSTART;')) out.dtstart = val;
+      else if (key === 'DTEND' || key.startsWith('DTEND;')) out.dtend = val;
+    }
+    const normalized = raw.replace(/\r?\n/g, '\r\n');
+    const icsText = /^BEGIN:VCALENDAR/i.test(raw)
+      ? normalized
+      : `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//KARE//QR//EN\r\n${normalized}\r\nEND:VCALENDAR`;
+    return { ...out, icsText };
+  }
+
+  function buildMailtoHref(to, subject, body) {
+    const params = [];
+    if (subject) params.push(`subject=${encodeURIComponent(subject)}`);
+    if (body) params.push(`body=${encodeURIComponent(body)}`);
+    return `mailto:${to}${params.length ? '?' + params.join('&') : ''}`;
+  }
+
+  function buildSmsHref(phone, body) {
+    const dial = String(phone || '').replace(/[^0-9+]/g, '');
+    if (!dial) return null;
+    if (!body) return `sms:${dial}`;
+    const isApple = typeof navigator !== 'undefined' && /iPad|iPhone|iPod|Macintosh/i.test(navigator.userAgent || '');
+    return `sms:${dial}${isApple ? '&' : '?'}body=${encodeURIComponent(body)}`;
+  }
+
+  function buildMapsHref(lat, lng, query) {
+    const coords = `${lat},${lng}`;
+    const isApple = typeof navigator !== 'undefined' && /iPad|iPhone|iPod/i.test(navigator.userAgent || '');
+    if (isApple) {
+      const q = query ? `&q=${encodeURIComponent(query)}` : `&q=${encodeURIComponent(coords)}`;
+      return `https://maps.apple.com/?ll=${encodeURIComponent(coords)}${q}`;
+    }
+    const target = query ? `${coords} (${query})` : coords;
+    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(target)}`;
+  }
+
+  const NON_URL_FILE_EXT = /\.(?:png|jpe?g|gif|webp|svg|bmp|ico|pdf|docx?|xlsx?|pptx?|txt|csv|zip|rar|7z|tar|gz|mp3|wav|mp4|mov|mkv|avi|apk|ipa|exe|dmg|vcf|ics|json|xml|ya?ml|css|js|ts|html?)$/i;
+
   function parseScannedPayload(rawText) {
     const raw = String(rawText || '').trim();
 
@@ -473,27 +602,134 @@
         mode: 'contact',
         typeTag: 'vcard',
         raw,
+        vcfText: raw,
         fields: { sub: 'vcard', name: vc.name, phone: vc.phone, email: vc.email, org: vc.org },
         meta: vc,
       };
     }
 
-    const waMatch = raw.match(/^https?:\/\/(?:wa\.me|api\.whatsapp\.com\/send)\/?(?:\?phone=)?(\d+)/i);
+    if (/^MECARD:/i.test(raw)) {
+      const mc = parseMeCardPayload(raw);
+      return {
+        kind: 'vcard',
+        mode: 'contact',
+        typeTag: 'vcard',
+        raw,
+        vcfText: mc.vcfText,
+        fields: { sub: 'vcard', name: mc.name, phone: mc.phone, email: mc.email, org: mc.org },
+        meta: { name: mc.name, phone: mc.phone, email: mc.email, org: mc.org },
+      };
+    }
+
+    if (/^BEGIN:(?:VEVENT|VCALENDAR)/i.test(raw)) {
+      const ev = parseEventPayload(raw);
+      return {
+        kind: 'event',
+        mode: 'text',
+        typeTag: 'event',
+        raw,
+        icsText: ev.icsText,
+        fields: { text: raw },
+        meta: { summary: ev.summary, location: ev.location, dtstart: ev.dtstart, dtend: ev.dtend },
+      };
+    }
+
+    const geoMatch = raw.match(/^geo:\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)(?:[,;][^?]*)?(?:\?(.+))?$/i);
+    if (geoMatch) {
+      const lat = geoMatch[1];
+      const lng = geoMatch[2];
+      let query = '';
+      if (geoMatch[3]) {
+        try {
+          query = new URLSearchParams(geoMatch[3]).get('q') || '';
+        } catch (e) {}
+      }
+      return {
+        kind: 'geo',
+        mode: 'text',
+        typeTag: 'geo',
+        raw,
+        safeHref: buildMapsHref(lat, lng, query),
+        fields: { text: raw },
+        meta: { lat, lng, query },
+      };
+    }
+
+    if (/^smsto:/i.test(raw)) {
+      const rest = raw.slice(6);
+      const colonIdx = rest.indexOf(':');
+      const phone = (colonIdx === -1 ? rest : rest.slice(0, colonIdx)).trim();
+      const body = colonIdx === -1 ? '' : rest.slice(colonIdx + 1).trim();
+      const safeHref = buildSmsHref(phone, body);
+      if (safeHref) {
+        return {
+          kind: 'sms',
+          mode: 'text',
+          typeTag: 'sms',
+          raw,
+          safeHref,
+          fields: { text: raw, phone, body },
+          meta: { phone, body },
+        };
+      }
+    }
+
+    if (/^sms:/i.test(raw)) {
+      const rest = raw.slice(4);
+      const sepIdx = rest.search(/[?&]/);
+      const phone = (sepIdx === -1 ? rest : rest.slice(0, sepIdx)).trim();
+      let body = '';
+      if (sepIdx !== -1) {
+        try {
+          body = new URLSearchParams(rest.slice(sepIdx + 1)).get('body') || '';
+        } catch (e) {}
+      }
+      const safeHref = buildSmsHref(phone, body);
+      if (safeHref) {
+        return {
+          kind: 'sms',
+          mode: 'text',
+          typeTag: 'sms',
+          raw,
+          safeHref,
+          fields: { text: raw, phone, body },
+          meta: { phone, body },
+        };
+      }
+    }
+
+    const waMatch = raw.match(/^(?:https?:\/\/(?:wa\.me|api\.whatsapp\.com\/send)\/?|whatsapp:\/\/send\/?)(?:\?phone=)?(\d+)/i);
     if (waMatch) {
       let msg = '';
       try {
-        const u = new URL(raw);
+        const u = new URL(raw.replace(/^whatsapp:\/\//i, 'https://'));
         msg = u.searchParams.get('text') || '';
       } catch (e) {}
+      const cleanHref = `https://wa.me/${waMatch[1]}${msg ? '?text=' + encodeURIComponent(msg) : ''}`;
       return {
         kind: 'wa',
         mode: 'whatsapp',
         typeTag: 'wa',
         raw,
-        safeHref: raw,
+        safeHref: /^https?:\/\//i.test(raw) ? raw : cleanHref,
         fields: { sub: 'wa', phone: '+' + waMatch[1], msg },
         meta: { phone: '+' + waMatch[1], msg },
       };
+    }
+
+    if (/^MATMSG:/i.test(raw)) {
+      const mm = parseMatMsgPayload(raw);
+      if (mm.to) {
+        return {
+          kind: 'email',
+          mode: 'contact',
+          typeTag: 'email',
+          raw,
+          safeHref: buildMailtoHref(mm.to, mm.subject, mm.body),
+          fields: { sub: 'email', to: mm.to, subject: mm.subject, body: mm.body },
+          meta: mm,
+        };
+      }
     }
 
     if (/^https?:\/\//i.test(raw)) {
@@ -504,27 +740,36 @@
           safeHref = parsed.href;
         }
       } catch (e) {}
-      return {
-        kind: 'url',
-        mode: 'text',
-        typeTag: 'url',
-        raw,
-        safeHref,
-        fields: { text: raw },
-        meta: { host: safeHref ? new URL(safeHref).host : raw },
-      };
+      if (safeHref) {
+        return {
+          kind: 'url',
+          mode: 'text',
+          typeTag: 'url',
+          raw,
+          safeHref,
+          fields: { text: raw },
+          meta: { host: new URL(safeHref).host },
+        };
+      }
     }
 
-    if (/^www\.[a-z0-9-]+\.[a-z]{2,}/i.test(raw)) {
-      return {
-        kind: 'url',
-        mode: 'text',
-        typeTag: 'url',
-        raw,
-        safeHref: 'https://' + raw,
-        fields: { text: raw },
-        meta: { host: raw.split('/')[0] },
-      };
+    if (/^www\.[a-z0-9-]+\.[a-z]{2,}/i.test(raw) && !/\s/.test(raw)) {
+      let safeHref = null;
+      try {
+        const parsed = new URL('https://' + raw);
+        if (parsed.protocol === 'https:') safeHref = parsed.href;
+      } catch (e) {}
+      if (safeHref) {
+        return {
+          kind: 'url',
+          mode: 'text',
+          typeTag: 'url',
+          raw,
+          safeHref,
+          fields: { text: raw },
+          meta: { host: new URL(safeHref).host },
+        };
+      }
     }
 
     if (/^mailto:/i.test(raw) || /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(raw)) {
@@ -543,24 +788,66 @@
         mode: 'contact',
         typeTag: 'email',
         raw,
-        safeHref: `mailto:${to}`,
+        safeHref: buildMailtoHref(to, subject, body),
         fields: { sub: 'email', to, subject, body },
         meta: { to, subject, body },
       };
     }
 
-    if (/^tel:/i.test(raw) || /^\+?[0-9][0-9\s\-()]{7,18}$/.test(raw)) {
+    // Bare domain URL (e.g. qr.girisim.dev, girisim.dev/menu, instagram.com/user)
+    if (
+      !/\s/.test(raw) &&
+      !/^[a-z][a-z0-9+.-]*:/i.test(raw) &&
+      /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24}(?::\d{1,5})?(?:[/?#][^\s]*)?$/i.test(raw) &&
+      !( !raw.includes('/') && NON_URL_FILE_EXT.test(raw) )
+    ) {
+      let safeHref = null;
+      try {
+        const parsed = new URL('https://' + raw);
+        if (parsed.protocol === 'https:') safeHref = parsed.href;
+      } catch (e) {}
+      if (safeHref) {
+        return {
+          kind: 'url',
+          mode: 'text',
+          typeTag: 'url',
+          raw,
+          safeHref,
+          fields: { text: raw },
+          meta: { host: new URL(safeHref).host },
+        };
+      }
+    }
+
+    // Turkish IBAN (TR + 24 digits, with or without spaces)
+    const compactIban = raw.replace(/[\s-]+/g, '').toUpperCase();
+    if (/^TR\d{24}$/.test(compactIban)) {
+      const formatted = compactIban.replace(/(.{4})/g, '$1 ').trim();
+      return {
+        kind: 'iban',
+        mode: 'text',
+        typeTag: 'iban',
+        raw,
+        fields: { text: raw },
+        meta: { iban: compactIban, formatted },
+      };
+    }
+
+    if (/^tel:/i.test(raw) || /^\+?[0-9][0-9\s\-()]{6,18}$/.test(raw)) {
       const cleaned = raw.replace(/^tel:/i, '').trim();
       const dial = cleaned.replace(/[^0-9+]/g, '');
-      return {
-        kind: 'phone',
-        mode: 'whatsapp',
-        typeTag: 'phone',
-        raw,
-        safeHref: `tel:${dial}`,
-        fields: { sub: 'tel', phone: cleaned, msg: '' },
-        meta: { phone: cleaned },
-      };
+      const digitCount = dial.replace(/\D/g, '').length;
+      if (digitCount >= 7 && digitCount <= 15) {
+        return {
+          kind: 'phone',
+          mode: 'whatsapp',
+          typeTag: 'phone',
+          raw,
+          safeHref: `tel:${dial}`,
+          fields: { sub: 'tel', phone: cleaned, msg: '' },
+          meta: { phone: cleaned },
+        };
+      }
     }
 
     return {
